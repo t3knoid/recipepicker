@@ -4,8 +4,10 @@ Run:  python -m recipebox serve        (http://127.0.0.1:8000, API docs at /docs
 """
 from __future__ import annotations
 
+import logging
 import os
 import secrets
+import threading
 import time
 from pathlib import Path
 from urllib.parse import urlencode
@@ -20,9 +22,9 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import __version__
 from .auth import LOCAL_HOSTS, AuthConfig, EntraError, EntraLogin, LoginThrottle, safe_next
-from .config import env_bool, load_env_file
+from .config import env_bool, env_int, load_env_file
 from .models import RecipeIn, Source
-from .publish import PublishError, Publisher
+from .publish import PublishError, make_publisher
 from .render import STATIC, SiteConfig, make_env
 from .scaling import scale_factor
 from .search import build_index, search
@@ -30,6 +32,28 @@ from .site import (api_bundle, az_ctx, home_ctx, ingredients_to_text, jsonld, re
                    recipe_summary, tag_ctx, text_to_ingredients)
 from .storage import RecipeStore
 from .text import slugify
+
+log = logging.getLogger("recipebox")
+
+
+def client_ip(request: Request) -> str:
+    """The visitor's address. Behind a reverse proxy (Azure App Service, a load balancer), set
+    RECIPEBOX_PROXY_HOPS to the number of proxies: the address is then read from the right-hand
+    end of X-Forwarded-For, the part the proxy itself added (so visitors can't fake it)."""
+    hops = env_int("RECIPEBOX_PROXY_HOPS", 0, minimum=0)
+    direct = request.client.host if request.client else "?"
+    if not hops:
+        return direct
+    chain = [x.strip() for x in request.headers.get("x-forwarded-for", "").split(",") if x.strip()]
+    if len(chain) < hops:
+        return direct
+    ip = chain[-hops]
+    if ip.startswith("["):                     # [IPv6]:port
+        return ip[1:ip.find("]")] if "]" in ip else ip
+    if ip.count(":") == 1:                     # IPv4:port (Azure adds the port)
+        return ip.split(":")[0]
+    return ip
+
 
 DESCRIPTION = """
 Recipes stored as one YAML file each. Read endpoints are public; write endpoints need
@@ -41,7 +65,7 @@ target either the live API or the free static host.
 
 
 def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig | None = None,
-               auth: AuthConfig | None = None) -> FastAPI:
+               auth: AuthConfig | None = None, publisher=None) -> FastAPI:
     recipes_dir = recipes_dir or os.environ.get("RECIPEBOX_RECIPES") or "recipes"
     store = RecipeStore(recipes_dir)
     readonly = env_bool("RECIPEBOX_READONLY")
@@ -62,7 +86,7 @@ def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig 
     app.state.store = store
     app.state.auth = auth
     app.state.entra = entra
-    publisher = Publisher(store)
+    publisher = publisher or make_publisher(store)
     app.state.publisher = publisher
 
     def current_admin(request: Request) -> dict | None:
@@ -131,7 +155,7 @@ def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig 
     def login_submit(request: Request, username: str = Form(""), password: str = Form(""), next: str = Form("/")):
         if not auth.password_enabled:
             return login_page(request, 400, "Password login isn't set up.", next)
-        who = request.client.host if request.client else "?"
+        who = client_ip(request)
         if auth.default_password_active and who not in LOCAL_HOSTS:
             return login_page(request, 403, "The default admin password only works on this computer "
                               "(localhost). Set your own password to log in from elsewhere.", next)
@@ -155,7 +179,9 @@ def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig 
     def entra_start(request: Request, next: str = "/"):
         if not entra:
             raise HTTPException(404)
-        redirect_uri = auth.entra_redirect_uri or str(request.url_for("entra_callback"))
+        redirect_uri = (auth.entra_redirect_uri
+                        or (cfg.base_url + "/auth/entra/callback" if cfg.base_url else None)
+                        or str(request.url_for("entra_callback")))
         try:
             url, flow = entra.start(redirect_uri)
         except EntraError as e:
@@ -303,8 +329,8 @@ def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig 
         store.delete(slug)
         return RedirectResponse(cfg.url(), status_code=303)
 
-    # ------------------------------------------------------------------ publish (git commit + push)
-    def publish_page(request: Request, status: int = 200, result=None, error: str | None = None):
+    # ------------------------------------------------------------------ publish (git or GitHub API)
+    def publish_page(request: Request, status: int = 200, result=None, error: str | None = None, sync=None):
         info = publisher.info()
         changes, err = [], error
         if info.ok:
@@ -314,7 +340,8 @@ def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig 
                 err = err or str(e)
         pending_cache.update(key=store.generation, at=time.monotonic(), n=len(changes) if info.ok else None)
         return page(request, "publish.html", status=status, info=info, changes=changes, result=result,
-                    error=err or (None if info.ok else info.error), pending=len(changes))
+                    error=err or (None if info.ok else info.error), pending=len(changes), sync=sync,
+                    never_synced=info.can_sync and not getattr(publisher, "synced", True))
 
     @app.get("/publish/", response_class=HTMLResponse, include_in_schema=False,
              dependencies=[Depends(require_admin)])
@@ -331,6 +358,15 @@ def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig 
         except PublishError as e:
             return publish_page(request, 400, error=str(e))
         return publish_page(request, 200 if result.pushed else 502, result=result)
+
+    @app.post("/publish/sync/", response_class=HTMLResponse, include_in_schema=False,
+              dependencies=[Depends(require_admin)])
+    async def publish_sync(request: Request):
+        try:
+            result = await run_in_threadpool(publisher.sync)
+        except PublishError as e:
+            return publish_page(request, 400, error=str(e))
+        return publish_page(request, sync=result)
 
     # ------------------------------------------------------------------ static-compatible JSON
     # Same paths the static site publishes, so clients can switch hosts freely.
@@ -454,4 +490,19 @@ def _err(e: Exception) -> str:
 
 def app_from_env() -> FastAPI:  # for `uvicorn recipebox.app:app_from_env --factory`
     load_env_file()  # again here: `serve --reload` runs the app in a fresh process
-    return create_app(Path(os.environ.get("RECIPEBOX_RECIPES") or "recipes"))
+    app = create_app(Path(os.environ.get("RECIPEBOX_RECIPES") or "recipes"))
+    pub = app.state.publisher
+    if hasattr(pub, "sync") and getattr(pub, "synced", None) is not None:
+        # Hosted editor: fetch what changed on GitHub at every start (the first start downloads
+        # everything). Hosts like Azure's free tier stop idle apps, so this runs often and keeps
+        # the editor current. Runs in the background so the first page load isn't held up.
+        # Sync never overwrites local edits: those are reported as conflicts instead.
+        def startup_sync():
+            try:
+                r = pub.sync()
+                log.info("Synced from GitHub: %d downloaded, %d deleted, %d conflicts",
+                         len(r.downloaded), len(r.deleted), len(r.conflicts))
+            except PublishError as e:
+                log.warning("Sync from GitHub failed: %s (use Publish → Sync from GitHub)", e)
+        threading.Thread(target=startup_sync, name="recipebox-sync", daemon=True).start()
+    return app

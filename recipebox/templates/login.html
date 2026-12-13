@@ -27,7 +27,14 @@
       It only works on this computer (localhost).</p>
     <p>To set your own password, run <code>python -m recipebox hash-password --save</code>, which
       saves it to your <code>.env</code> file, then restart the server. Setting a password or
-      Microsoft Entra ID turns the default off. See the README for details.</p>
+      Microsoft Entra ID turns the default off. See docs/authentication.md for details.</p>
+  </div>
+  {% endif %}
+  {% if not auth.any_enabled %}
+  <div class="notice">
+    <p><strong>No login method is set up.</strong> Set <code>RECIPEBOX_ADMIN_PASSWORD_HASH</code>
+      (from <code>python -m recipebox hash-password</code>) or the Microsoft Entra ID settings,
+      then restart the app. On Azure App Service, add them under <em>Settings → Environment variables</em>.</p>
   </div>
   {% endif %}
   {% if secret_is_random and auth.any_enabled %}

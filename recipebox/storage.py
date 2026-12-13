@@ -145,7 +145,7 @@ class RecipeStore:
     def _write(self, recipe: Recipe) -> None:
         target = self.path(recipe.slug)
         fd, tmp = tempfile.mkstemp(dir=self.root, suffix=".tmp")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:  # LF everywhere, as in git
             f.write(dump_recipe(recipe))
         os.replace(tmp, target)
         self.generation += 1

@@ -3,8 +3,21 @@
 {% block meta %}<meta name="robots" content="noindex">{% endblock %}
 {% block content %}
 <h1>Publish</h1>
-<p class="muted">Publishing marks drafts as published, commits the recipe files to git and pushes them.
+<p class="muted">Publishing marks drafts as published and commits the recipe files to GitHub
+  {%- if info.kind == 'git' %} (with git, from this computer){% endif %}.
   GitHub Pages (or Cloudflare Pages) then rebuilds the public site, usually within a minute or two.</p>
+
+{% if sync %}
+<p class="success"><strong>Synced from GitHub.</strong>
+  {% if sync.downloaded %}Updated: {{ sync.downloaded|join(', ') }}.{% endif %}
+  {% if sync.deleted %}Removed: {{ sync.deleted|join(', ') }}.{% endif %}
+  {% if not sync.downloaded and not sync.deleted %}Everything was already up to date.{% endif %}</p>
+{% if sync.conflicts %}
+<p class="error"><strong>Changed both here and on GitHub:</strong> {{ sync.conflicts|join(', ') }}.
+  Your copy here was kept. Publishing it would overwrite the GitHub version, so it's blocked: compare the two
+  (the GitHub version is in the repository's <code>recipes/</code> folder), delete or fix your copy, then sync again.</p>
+{% endif %}
+{% endif %}
 
 {% if result %}
   {% if result.pushed %}
@@ -18,9 +31,20 @@
 {% endif %}
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
+{% if info.ok and info.can_sync %}
+<form method="post" action="{{ url('publish/sync/') }}" class="sync">
+  <p class="small muted">Committing to branch <strong>{{ info.branch }}</strong> of <strong>{{ info.upstream }}</strong> on GitHub.
+    Recipes changed elsewhere (e.g. pushed from your computer) appear here after a sync.
+    <button class="btn small ghost" type="submit">Sync from GitHub</button></p>
+</form>
+{% if never_synced %}<p class="notice">This editor hasn't loaded the recipes from GitHub yet. Click <strong>Sync from GitHub</strong> first.</p>{% endif %}
+{% endif %}
+
 {% if info.ok %}
+{% if not info.can_sync %}
 <p class="small muted">Pushing branch <strong>{{ info.branch }}</strong> to <strong>{{ info.upstream or info.remote }}</strong>.
   {% if info.branch not in ('main', 'master') %}The publish workflow builds from <code>main</code>, so this branch won't update the site.{% endif %}</p>
+{% endif %}
 
 <form method="post" action="{{ url('publish/') }}" class="editor publish">
   {% if changes %}

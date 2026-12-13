@@ -1,0 +1,218 @@
+# Architecture
+
+Recipe Box splits into two halves that run in different places:
+
+* **The static half** is what visitors read. These are plain HTML, CSS, JavaScript and JSON
+  files, built ahead of time and served by a static host (GitHub Pages or Cloudflare Pages).
+* **The active half** is what the admin uses to change recipes: the login, the editor and the
+  Publish button. It's a Python (FastAPI) app that runs on your own computer or on a small
+  server such as Azure App Service.
+
+The two halves never talk to each other directly. They meet in the **Git repository**, which is
+the only place recipes are stored for good.
+
+## The big picture
+
+```
+                         ┌─────────────────────── Git repository (GitHub) ───────────────────────┐
+                         │  recipes/*.yaml   ← the only permanent copy of every recipe            │
+                         │  recipebox/       ← the code, shared by both halves                    │
+                         └──────────▲──────────────────────────────────────────────┬──────────────┘
+                                    │ 2. Publish = commit                          │ 3. push to main
+                                    │    (git push, or the GitHub API)             ▼
+ ACTIVE HALF (write)                │                         GitHub Actions: test → build
+ ──────────────────                 │                         python -m recipebox build
+ admin ──► editor app  ─────────────┘                                              │
+           FastAPI: login, editor, preview, drafts, Publish                        │ 4. deploy
+           runs on: your computer (serve)                                          ▼
+                 or Azure App Service F1 (*.azurewebsites.net)       STATIC HALF (read)
+           1. Save = YAML file on the editor's own disk (draft)      ─────────────────
+                                                                     GitHub Pages / Cloudflare Pages
+                                         "Admin login" link ◄─────── recipepicker.refol.us
+                                         (only to the hosted editor) HTML pages, search, scaler,
+                                                                     read-only JSON API
+                                                                            ▲
+                                                                     visitors
+```
+
+The numbers show what happens when the admin adds a recipe:
+
+1. **Save.** The editor writes a YAML file on its own disk. A new recipe is a draft, which only
+   the logged-in admin can see.
+2. **Publish.** The editor marks the selected drafts as published and commits those files to
+   the repository. On your computer it uses `git commit` and `git push` with your own sign-in.
+   On Azure it makes the same commit through the GitHub REST API with a token.
+3. **Build.** The push to `main` starts the Pages workflow. It runs the tests, then
+   `python -m recipebox build`, which renders every published recipe to static files.
+4. **Deploy.** The workflow uploads those files to GitHub Pages. About a minute after Publish,
+   visitors see the change.
+
+## The static half (what visitors use)
+
+`python -m recipebox build` produces a folder of files:
+
+| Output | Purpose |
+|---|---|
+| `index.html`, `recipes/<slug>/index.html`, `tags/<tag>/index.html`, A–Z index | The pages. Same Jinja2 templates as the editor app, so both look identical. |
+| `static/app.js` | Search and the servings scaler, run in the visitor's browser. |
+| `api/v1/*.json` | A read-only JSON API with the same paths as the live API. |
+| `api/v1/search-index.json` | The search data. `app.js` ranks results the same way the server's search does. |
+| `sitemap.xml`, `.nojekyll`, `_headers` | Search engines, GitHub Pages and Cloudflare settings. |
+
+Everything a visitor can do works without a server: browsing, tags, search and scaling. The
+build includes **published recipes only**. Drafts are skipped even if one is committed by hand,
+so a draft can't leak onto the public site.
+
+## The active half (what the admin uses)
+
+`python -m recipebox serve` runs the FastAPI app:
+
+* login with a password (scrypt hash) and/or Microsoft Entra ID, with a lockout after repeated
+  failed passwords;
+* the editor (Quill rich-text editor; the HTML is cleaned with `nh3` before it's saved);
+* preview of unsaved changes, rendered with the public templates;
+* drafts, visible only to the logged-in admin;
+* the Publish page, which lists what changed and commits the selected recipes;
+* a full REST API, with writes protected by `RECIPEBOX_API_TOKEN`.
+
+It stores nothing permanently. The recipes folder it works on is a **working copy**, and its
+publish backend depends on where it runs:
+
+| Where the editor runs | Working copy | Publish does | Picks up changes made elsewhere |
+|---|---|---|---|
+| Your computer | `recipes/` in your git clone | `git commit` + `git push` (`publish.py`) | `git pull` |
+| Azure App Service | `/home/data/recipes`, no git clone | One commit through the GitHub API (`github_publish.py`) | Automatically on every start, or **Sync from GitHub** |
+
+The Azure editor tracks which GitHub version of each file it last saw in `.github-sync.json`.
+With that, it can tell three cases apart:
+
+* changed only on GitHub: it downloads the new version;
+* changed only in the editor: it waits for Publish;
+* changed in both places: it reports a conflict and keeps the editor's copy.
+
+Publish refuses to overwrite a recipe that changed on GitHub since the last sync. It also
+updates the branch with a non-forced ref update, so a push that lands at the same moment is
+rejected instead of lost.
+
+## Why it's split this way
+
+### Requirements
+
+The design started from these goals:
+
+* **Free to run**, including on a custom domain with HTTPS.
+* **Always available and fast** for visitors, with no cold starts.
+* **Safe**: the public site shouldn't offer any way to change recipes.
+* **No database to host, back up or migrate.**
+* **One admin** can add and edit recipes, from their computer and ideally from anywhere.
+
+### Why the public site is static
+
+* **Cost and availability.** GitHub Pages and Cloudflare Pages serve static files from a CDN
+  for free, with a custom domain and a managed HTTPS certificate. They don't sleep, and they
+  have no CPU quota.
+* **Security.** The public site has no login, no forms and no server code. Nothing on it can
+  change a recipe, and none of the editor's secrets (password hash, session key, API token,
+  GitHub token) are on that host. An attacker who only sees the public site has nothing to log
+  in to.
+* **Speed.** Every page is pre-rendered. Search and scaling run in the browser, so a visit
+  doesn't wait on a server.
+
+### Why Git is the database
+
+* A recipe is one small YAML file. Git already gives history, diffs, backups (every clone is
+  one) and review through pull requests.
+* Both halves can be rebuilt from the repository at any time. The editor's disk is
+  disposable.
+* People can also edit recipes by hand or with their own tools, then commit.
+
+The cost is that changes take about a minute to appear (the build), and Git isn't built for
+many people editing at once. For a personal recipe site, both are acceptable.
+
+### Why the editor is separate, and on Azure's free tier
+
+GitHub Pages and Cloudflare Pages can't run the Python editor: they serve files, nothing else.
+The editor therefore needs its own host. These options were considered:
+
+| Option | Verdict |
+|---|---|
+| Editor on your own computer only | Free and simple, and still supported. But you can only edit at that computer. |
+| Everything (public site + editor) on one Azure App Service F1 app | Rejected. F1 can't use a custom domain, sleeps after about 20 idle minutes (slow first visit), and has a 60 CPU-minute daily quota that visitors would use up. |
+| Everything on Azure App Service Basic (B1) | Works, but costs about US$13 a month for what is mostly a static site. |
+| Self-host the editor in the homelab and expose it to the internet | Possible, but it opens a path into the home network for a rarely used tool. |
+| **Public site on Pages + editor on Azure F1 (chosen)** | Visitors get the free, fast static site on the custom domain. The admin gets a free editor at `<name>.azurewebsites.net`, which has HTTPS built in. F1's limits only affect the admin, and they don't matter at that scale. |
+
+The free tier's limits, and how the editor works within them, are listed in
+[deploy.md](deploy.md#free-tier-f1-limits).
+
+### Linking the two halves
+
+The halves are linked in only two places, both one-way:
+
+* **The public site links to the editor.** If `RECIPEBOX_EDITOR_URL` is set at build time, the
+  public footer has an **Admin login** link to the hosted editor. It's an ordinary link; the
+  public site doesn't know whether anyone is logged in.
+* **The editor writes to the repository**, never to the public site. The public site only
+  changes when the workflow rebuilds it.
+
+Because of this, the public site keeps working if the editor is down, asleep or deleted. The
+editor can also be moved to another host without touching the public site.
+
+## Shared code, two outputs
+
+The same package produces both halves:
+
+* `templates/` renders pages for both the live app and the static build. A flag (`static_mode`)
+  turns off the admin parts for the build.
+* `site.py` builds the page contexts and API shapes for both, so the static JSON API and the
+  live API return the same data at the same paths. A client can point at either.
+* `search.py` and `static/app.js` implement the same ranking, so search gives the same results
+  on both.
+
+## Security model
+
+| Concern | How it's handled |
+|---|---|
+| Who can change recipes | Only a logged-in admin (password and/or Entra ID with an allow-list or app role), or a REST client with `RECIPEBOX_API_TOKEN`. |
+| Password guessing | scrypt-hashed password, and a lockout per client address after repeated failures. Behind a proxy, the address comes from the right-most `X-Forwarded-For` entry (`RECIPEBOX_PROXY_HOPS`). |
+| Session theft | Signed, `HttpOnly`, `SameSite=Lax` cookie; HTTPS-only when the editor's URL is `https://`. `SameSite=Lax` also blocks cross-site form posts. |
+| The development login `admin`/`admin` | Only from localhost, only while no other login is configured, and off by default on Azure. |
+| Script injection through recipe HTML | The editor's HTML is cleaned with `nh3` on save. |
+| Draft leaks | Drafts are filtered out of the public pages, API, search and the static build. |
+| GitHub access from Azure | A fine-grained token for one repository, with *Contents: Read and write* only. |
+| Azure deploys | GitHub Actions signs in with OpenID Connect; no Azure password is stored. The role covers one web app. |
+| Secrets | Kept in the editor's `.env` (git-ignored) or the Azure app's settings. Never in the repository, and never on the static host. |
+
+## Limitations
+
+* **Publishing isn't instant.** The public site updates about a minute after Publish.
+* **One editor at a time works best.** Two editors (for example your computer and Azure) can
+  both publish. Edits to the same recipe in both places are caught as conflicts, not merged.
+* **Cold starts.** On Azure F1, the first editor request after about 20 idle minutes takes
+  10–30 seconds.
+* **Client-side search.** The whole search index is downloaded once. That works well for
+  hundreds of recipes. Many thousands would need a server-side search.
+
+## Code layout
+
+```
+recipebox/
+  app.py             FastAPI: pages, editor, REST + static-compatible JSON
+  auth.py            admin login: password (scrypt) and Microsoft Entra ID (OIDC via msal)
+  config.py          settings: .env loading and typed RECIPEBOX_* values
+  build.py           static site generator (published recipes only)
+  publish.py         Publish with git: drafts → published, commit + push of recipes/
+  github_publish.py  Publish + Sync through the GitHub API (hosted editor, e.g. Azure)
+  models.py          pydantic schema
+  storage.py         YAML read/write
+  scaling.py         quantity parsing and scaling
+  search.py          ranked search (mirrored in static/app.js)
+  site.py            page contexts + API shapes shared by app and build
+  importers/         llm.py, instagram.py
+  templates/         Jinja2 (shared by live + static)
+  static/            css, app.js (scaler + search), editor.js, vendor/quill (BSD-3)
+recipes/             the recipes (*.yaml)
+tests/               pytest suite + fixtures
+docs/                documentation
+.github/workflows/   pages.yml (public site), azure-editor.yml (optional Azure editor)
+```

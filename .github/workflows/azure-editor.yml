@@ -1,0 +1,62 @@
+# Deploys the editor (admin login, Save, Publish) to Azure App Service.
+# Optional: it does nothing until the repository variable AZURE_WEBAPP_NAME is set.
+# Setup: see docs/deploy.md ("Editor on Azure App Service").
+name: Deploy editor to Azure
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "recipebox/**"
+      - "requirements*.txt"
+      - "pyproject.toml"
+      - ".github/workflows/azure-editor.yml"
+  workflow_dispatch:
+
+permissions:
+  id-token: write   # sign in to Azure with OIDC: no stored Azure password
+  contents: read
+
+concurrency:
+  group: azure-editor
+  cancel-in-progress: false
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  deploy:
+    if: vars.AZURE_WEBAPP_NAME != ''
+    runs-on: ubuntu-latest
+    environment:
+      name: azure-editor
+      url: https://${{ vars.AZURE_WEBAPP_NAME }}.azurewebsites.net
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements.txt -r requirements-entra.txt -r requirements-dev.txt
+      - run: python -m pytest -q
+
+      # Only the app goes to Azure, not the recipes: the editor fetches those from GitHub.
+      # App Service installs requirements.txt itself (SCM_DO_BUILD_DURING_DEPLOYMENT=true).
+      - name: Package
+        run: |
+          mkdir deploy
+          cp -r recipebox pyproject.toml deploy/
+          cat requirements.txt requirements-entra.txt > deploy/requirements.txt
+          find deploy -name __pycache__ -type d -prune -exec rm -rf {} +
+          (cd deploy && zip -qr ../editor.zip .)
+
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.AZURE_WEBAPP_NAME }}
+          package: editor.zip

@@ -1,8 +1,14 @@
-"""Publish recipes: mark drafts as published, commit the recipe files with git, and push.
+"""Publish recipes: mark drafts as published, commit the recipe files and send them to GitHub.
 
-Pushing to GitHub triggers the Pages workflow (or a Git-connected Cloudflare Pages project),
-which rebuilds the public site. Only files inside the recipes folder are ever committed, and
-other changes you have staged in git are left alone.
+Two backends, picked by make_publisher():
+  * GitPublisher (this file): runs `git` in your local clone. Used when the editor runs on your
+    computer. Only files inside the recipes folder are committed; other staged changes are left alone.
+  * GitHubPublisher (github_publish.py): commits through the GitHub REST API. Used by a hosted
+    editor (e.g. Azure App Service), where there is no clone and maybe no git. Turned on by
+    RECIPEBOX_GITHUB_REPO + RECIPEBOX_GITHUB_TOKEN.
+
+Either way the commit lands on GitHub, which triggers the Pages workflow (or a Git-connected
+Cloudflare Pages project) to rebuild the public site.
 """
 from __future__ import annotations
 
@@ -39,6 +45,8 @@ class RepoInfo:
     upstream: str | None = None
     remote: str | None = None
     unpushed: int = 0
+    kind: str = "git"            # git | github
+    can_sync: bool = False       # offers "Sync from GitHub" (github backend)
 
 
 @dataclass
@@ -49,7 +57,14 @@ class PublishResult:
     log: list[str] = field(default_factory=list)
 
 
-class Publisher:
+@dataclass
+class SyncResult:
+    downloaded: list[str] = field(default_factory=list)
+    deleted: list[str] = field(default_factory=list)
+    conflicts: list[str] = field(default_factory=list)
+
+
+class GitPublisher:
     def __init__(self, store: RecipeStore):
         self.store = store
         self._lock = threading.Lock()
@@ -171,6 +186,21 @@ class Publisher:
             res.pushed = True
             res.log.append(f"Pushed {info.branch} to {info.remote}. The site rebuilds in a minute or two.")
             return res
+
+
+    def sync(self) -> SyncResult:
+        raise PublishError("Use `git pull` in a terminal to get changes from GitHub.")
+
+
+Publisher = GitPublisher  # backwards-compatible name
+
+
+def make_publisher(store: RecipeStore):
+    """GitHub API backend when RECIPEBOX_GITHUB_REPO is set, otherwise local git."""
+    if os.environ.get("RECIPEBOX_GITHUB_REPO"):
+        from .github_publish import GitHubPublisher
+        return GitHubPublisher.from_env(store)
+    return GitPublisher(store)
 
 
 def default_message(chosen: list[Change]) -> str:

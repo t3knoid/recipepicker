@@ -37,7 +37,8 @@
   <footer>
     <a href="{{ url('api/v1/recipes.json') }}">JSON API</a>
     {% if not site.static_mode %} · <a href="/docs">API docs</a>{% endif %}
-    {% if site.editable and not admin %} · <a href="{{ url('login/') }}">Admin login</a>{% endif %}
+    {% if site.editable and not admin %} · <a href="{{ url('login/') }}">Admin login</a>
+    {% elif site.static_mode and site.editor_url %} · <a href="{{ site.editor_url }}/login/" rel="nofollow">Admin login</a>{% endif %}
   </footer>
   <script src="{{ url('static/app.js') }}" defer></script>
   {% block scripts %}{% endblock %}
