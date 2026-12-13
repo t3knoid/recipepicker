@@ -1,11 +1,14 @@
 """Admin login for the editor: a local password and/or Microsoft Entra ID (OpenID Connect).
 
-Configuration (environment variables):
+Configuration (environment variables, or a .env file; see .env.example):
 
   RECIPEBOX_SECRET_KEY            signs the session cookie. Set it, or every restart logs you out.
   RECIPEBOX_ADMIN_USER            local admin username (default: admin)
   RECIPEBOX_ADMIN_PASSWORD_HASH   from `python -m recipebox hash-password`; enables password login.
                                   Until this (or Entra ID) is set, admin/admin works from localhost only.
+  RECIPEBOX_SESSION_HOURS         log out after this many hours without activity (default: 8)
+  RECIPEBOX_LOGIN_MAX_ATTEMPTS    failed password logins allowed per address... (default: 5)
+  RECIPEBOX_LOGIN_LOCKOUT_MINUTES ...within this many minutes before locking it out (default: 15)
 
   RECIPEBOX_ENTRA_TENANT_ID       directory (tenant) ID of your Entra app registration
   RECIPEBOX_ENTRA_CLIENT_ID       application (client) ID
@@ -26,6 +29,8 @@ import re
 import secrets
 import time
 from dataclasses import dataclass, field
+
+from .config import env_float, env_int
 
 DEFAULT_PASSWORD = "admin"
 LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
@@ -76,6 +81,8 @@ class AuthConfig:
     entra_admin_role: str = "Recipes.Admin"
     entra_redirect_uri: str | None = None
     session_hours: float = 8
+    login_max_attempts: int = 5
+    login_lockout_minutes: float = 15
 
     @classmethod
     def from_env(cls) -> "AuthConfig":
@@ -91,6 +98,9 @@ class AuthConfig:
             entra_admins={x.strip().lower() for x in (e("RECIPEBOX_ENTRA_ADMINS") or "").split(",") if x.strip()},
             entra_admin_role=e("RECIPEBOX_ENTRA_ADMIN_ROLE") or "Recipes.Admin",
             entra_redirect_uri=e("RECIPEBOX_ENTRA_REDIRECT_URI") or None,
+            session_hours=env_float("RECIPEBOX_SESSION_HOURS", 8, minimum=0.05),
+            login_max_attempts=env_int("RECIPEBOX_LOGIN_MAX_ATTEMPTS", 5, minimum=1),
+            login_lockout_minutes=env_float("RECIPEBOX_LOGIN_LOCKOUT_MINUTES", 15, minimum=0),
         )
 
     @property

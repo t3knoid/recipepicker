@@ -20,6 +20,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import __version__
 from .auth import LOCAL_HOSTS, AuthConfig, EntraError, EntraLogin, LoginThrottle, safe_next
+from .config import env_bool, load_env_file
 from .models import RecipeIn, Source
 from .publish import PublishError, Publisher
 from .render import STATIC, SiteConfig, make_env
@@ -41,17 +42,16 @@ target either the live API or the free static host.
 
 def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig | None = None,
                auth: AuthConfig | None = None) -> FastAPI:
-    recipes_dir = recipes_dir or os.environ.get("RECIPEBOX_RECIPES", "recipes")
+    recipes_dir = recipes_dir or os.environ.get("RECIPEBOX_RECIPES") or "recipes"
     store = RecipeStore(recipes_dir)
-    readonly = os.environ.get("RECIPEBOX_READONLY", "").lower() in ("1", "true", "yes")
+    readonly = env_bool("RECIPEBOX_READONLY")
     cfg = config or SiteConfig(base_path="/", editable=not readonly)
     env = make_env(cfg)
     api_token = os.environ.get("RECIPEBOX_API_TOKEN")
     auth = auth or AuthConfig.from_env()
     entra = EntraLogin(auth) if auth.entra_enabled else None
-    throttle = LoginThrottle()
-    secure_cookie = (os.environ.get("RECIPEBOX_SECURE_COOKIE", "").lower() in ("1", "true", "yes")
-                     or cfg.base_url.startswith("https://"))
+    throttle = LoginThrottle(auth.login_max_attempts, auth.login_lockout_minutes * 60)
+    secure_cookie = env_bool("RECIPEBOX_SECURE_COOKIE") or cfg.base_url.startswith("https://")
 
     app = FastAPI(title=f"{cfg.title} API", version=__version__, description=DESCRIPTION)
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
@@ -136,7 +136,7 @@ def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig 
             return login_page(request, 403, "The default admin password only works on this computer "
                               "(localhost). Set your own password to log in from elsewhere.", next)
         if throttle.blocked(who):
-            return login_page(request, 429, "Too many failed attempts. Try again in 15 minutes.", next)
+            return login_page(request, 429, f"Too many failed attempts. Try again in {auth.login_lockout_minutes:g} minute{'' if auth.login_lockout_minutes == 1 else 's'}.", next)
         user_ok = secrets.compare_digest(username.strip().lower(), auth.admin_user.lower())
         if not (auth.check_password(password) and user_ok):
             throttle.fail(who)
@@ -453,4 +453,5 @@ def _err(e: Exception) -> str:
 
 
 def app_from_env() -> FastAPI:  # for `uvicorn recipebox.app:app_from_env --factory`
-    return create_app(Path(os.environ.get("RECIPEBOX_RECIPES", "recipes")))
+    load_env_file()  # again here: `serve --reload` runs the app in a fresh process
+    return create_app(Path(os.environ.get("RECIPEBOX_RECIPES") or "recipes"))

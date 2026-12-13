@@ -18,7 +18,7 @@ STATIC = PKG / "static"
 class SiteConfig:
     def __init__(self, title: str | None = None, base_path: str | None = None,
                  static_mode: bool = False, editable: bool = True, base_url: str | None = None):
-        self.title = title or os.environ.get("RECIPEBOX_TITLE", "Recipe Picker")
+        self.title = title or os.environ.get("RECIPEBOX_TITLE") or "Recipe Picker"
         bp = base_path if base_path is not None else os.environ.get("RECIPEBOX_BASE_PATH", "/")
         self.base_path = "/" + bp.strip("/") + "/" if bp.strip("/") else "/"
         self.static_mode = static_mode

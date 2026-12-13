@@ -32,8 +32,8 @@ TEXT:
 
 
 def _chat(prompt: str) -> str:
-    base = os.environ.get("RECIPEBOX_LLM_BASE_URL", "http://localhost:8080/v1").rstrip("/")
-    body = {"model": os.environ.get("RECIPEBOX_LLM_MODEL", "local"), "temperature": 0,
+    base = (os.environ.get("RECIPEBOX_LLM_BASE_URL") or "http://localhost:8080/v1").rstrip("/")
+    body = {"model": os.environ.get("RECIPEBOX_LLM_MODEL") or "local", "temperature": 0,
             "messages": [{"role": "user", "content": prompt}]}
     headers = {"Content-Type": "application/json"}
     if key := os.environ.get("RECIPEBOX_LLM_API_KEY"):

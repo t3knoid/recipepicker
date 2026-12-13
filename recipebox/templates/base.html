@@ -29,8 +29,8 @@
   </header>
   <main>
     {% if admin and admin.default_password %}
-    <p class="notice">You're using the default admin password. Run <code>python -m recipebox hash-password</code>
-      to set your own.</p>
+    <p class="notice">You're using the default admin password. Run <code>python -m recipebox hash-password --save</code>
+      and restart the server to set your own.</p>
     {% endif %}
     {% block content %}{% endblock %}
   </main>

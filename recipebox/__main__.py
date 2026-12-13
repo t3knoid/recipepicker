@@ -3,13 +3,25 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
+from .config import ConfigError, env_file_path, load_env_file, min_password_length, set_env_values
+
 
 def main(argv=None):
+    try:
+        return _main(argv)
+    except ConfigError as e:
+        sys.exit(f"Configuration error: {e}")
+
+
+def _main(argv=None):
+    load_env_file()  # .env in the current folder; real environment variables take priority
     p = argparse.ArgumentParser(prog="recipebox", description="YAML recipe site tools")
-    p.add_argument("--recipes", default="recipes", help="folder of recipe YAML files (default: recipes)")
+    p.add_argument("--recipes", default=None,
+                   help="folder of recipe YAML files (default: $RECIPEBOX_RECIPES or recipes)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("serve", help="run the editor + API locally")
@@ -23,7 +35,9 @@ def main(argv=None):
     b.add_argument("--base-url", default=None, help="absolute site URL for sitemap and API links")
     b.add_argument("--title", default=None)
 
-    sub.add_parser("hash-password", help="make RECIPEBOX_ADMIN_PASSWORD_HASH for the admin login")
+    h = sub.add_parser("hash-password", help="make RECIPEBOX_ADMIN_PASSWORD_HASH for the admin login")
+    h.add_argument("--save", action="store_true",
+                   help="write the hash (and a secret key, if missing) to the .env file")
 
     t = sub.add_parser("import-text", help="(experimental) recipe text/caption -> YAML via an LLM")
     t.add_argument("file", type=Path)
@@ -35,11 +49,13 @@ def main(argv=None):
     g.add_argument("--collection")
 
     a = p.parse_args(argv)
+    a.recipes = a.recipes or os.environ.get("RECIPEBOX_RECIPES") or "recipes"
 
     if a.cmd == "serve":
-        import os
-
         import uvicorn
+
+        from .auth import AuthConfig
+        AuthConfig.from_env()  # report bad settings here, not as a uvicorn startup traceback
         os.environ["RECIPEBOX_RECIPES"] = a.recipes
         uvicorn.run("recipebox.app:app_from_env", factory=True, host=a.host, port=a.port, reload=a.reload)
 
@@ -54,14 +70,22 @@ def main(argv=None):
         import secrets
 
         from .auth import hash_password
-        pw = getpass.getpass("New admin password: ")
-        if len(pw) < 12:
-            sys.exit("Use at least 12 characters.")
+        minimum = min_password_length()
+        pw = getpass.getpass(f"New admin password (at least {minimum} characters): ")
+        if len(pw) < minimum:
+            sys.exit(f"Use at least {minimum} characters (RECIPEBOX_MIN_PASSWORD_LENGTH).")
         if getpass.getpass("Again: ") != pw:
             sys.exit("Passwords don't match.")
-        print("\nSet these environment variables for `serve` (keep them out of git):\n")
-        print(f"RECIPEBOX_ADMIN_PASSWORD_HASH={hash_password(pw)}")
-        print(f"RECIPEBOX_SECRET_KEY={secrets.token_urlsafe(32)}   # any long random value; reuse it")
+        values = {"RECIPEBOX_ADMIN_PASSWORD_HASH": hash_password(pw)}
+        if not os.environ.get("RECIPEBOX_SECRET_KEY"):
+            values["RECIPEBOX_SECRET_KEY"] = secrets.token_urlsafe(32)
+        if a.save:
+            path = set_env_values(values)
+            print(f"Saved {', '.join(values)} to {path}. Restart `serve` to use it.")
+        else:
+            print(f"\nAdd these lines to {env_file_path()} (or run again with --save). Keep that file out of git:\n")
+            for k, v in values.items():
+                print(f"{k}='{v}'")
 
     elif a.cmd == "import-text":
         from .importers.llm import recipe_from_text

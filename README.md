@@ -49,20 +49,25 @@ git commit -m "Start with an empty recipe box"
 python -m venv .venv
 source .venv/bin/activate          # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -r requirements-dev.txt
-python -m recipebox hash-password  # choose your admin password
+cp .env.example .env                       # Windows: copy .env.example .env
+python -m recipebox hash-password --save   # choose your admin password
 ```
 
+Settings live in `.env`; see [Configuration](#configuration). `hash-password --save` asks for a
+password of at least 12 characters (change the minimum with
+`RECIPEBOX_MIN_PASSWORD_LENGTH`). It then writes the password's hash, and a random
+`RECIPEBOX_SECRET_KEY` if you don't have one, into `.env`. `.env` holds secrets, and git
+ignores it so it doesn't get committed.
+
 Until you set a password, you can log in as `admin` with the password `admin`, but only from
-the same computer. Set your own password anyway: `hash-password` prints
-`RECIPEBOX_ADMIN_PASSWORD_HASH` and `RECIPEBOX_SECRET_KEY`. Set both as environment variables.
-These are secrets: don't commit them. To sign in with a Microsoft work account instead, see
+the same computer. To sign in with a Microsoft work account instead, see
 [Admin login](#admin-login).
 
 ### 4. Name your site
 
 The default name is "Recipe Picker". To use your own name on your computer, set
-`RECIPEBOX_TITLE`, for example `export RECIPEBOX_TITLE="Mia's Kitchen"` (PowerShell:
-`$env:RECIPEBOX_TITLE = "Mia's Kitchen"`). For the published site, see step 6.
+`RECIPEBOX_TITLE` in `.env`, for example `RECIPEBOX_TITLE=Mia's Kitchen`. For the published
+site, see step 6.
 
 ### 5. Add recipes
 
@@ -121,8 +126,8 @@ pip install -r requirements-dev.txt
 #    Default login on this computer: admin / admin
 python -m recipebox serve
 
-# 2. Set your own admin password (recommended). Prints two environment variables to set.
-python -m recipebox hash-password
+# 2. Set your own admin password (recommended; at least 12 characters). Saved to .env.
+python -m recipebox hash-password --save
 
 # 3. Preview the static build
 python -m recipebox build --out site && python -m http.server -d site 8080
@@ -176,23 +181,20 @@ banner reminds you to change it. Setting `RECIPEBOX_ADMIN_PASSWORD_HASH` or Entr
 default off. If you put the app behind a reverse proxy on the same machine, set a password
 first: some proxies make every visitor look like localhost.
 
-| Variable | Purpose |
-|---|---|
-| `RECIPEBOX_SECRET_KEY` | Signs the session cookie. Use a long random value and keep it the same; if it's unset, every restart logs you out. |
-| `RECIPEBOX_ADMIN_PASSWORD_HASH` | Turns on password login. Create it with `python -m recipebox hash-password`. |
-| `RECIPEBOX_ADMIN_USER` | Username for password login (default `admin`). |
-| `RECIPEBOX_SECURE_COOKIE=1` | Send the cookie over HTTPS only. On automatically when `RECIPEBOX_BASE_URL` starts with `https://`. |
+Set these in `.env` (see [Configuration](#configuration)):
 
-Only the password hash is stored, never the password. After 5 wrong passwords from one address,
-password login is blocked for 15 minutes. A session lasts until 8 hours without activity.
+| Variable | Default | Purpose |
+|---|---|---|
+| `RECIPEBOX_SECRET_KEY` | random per run | Signs the session cookie. Use a long random value and keep it the same; if it's unset, every restart logs you out. `hash-password --save` creates one. |
+| `RECIPEBOX_ADMIN_PASSWORD_HASH` | none | Turns on password login. Create it with `python -m recipebox hash-password --save`. |
+| `RECIPEBOX_ADMIN_USER` | `admin` | Username for password login. |
+| `RECIPEBOX_MIN_PASSWORD_LENGTH` | `12` | Shortest password `hash-password` accepts. |
+| `RECIPEBOX_SESSION_HOURS` | `8` | Log out after this many hours without activity. |
+| `RECIPEBOX_LOGIN_MAX_ATTEMPTS` | `5` | Wrong passwords allowed from one address… |
+| `RECIPEBOX_LOGIN_LOCKOUT_MINUTES` | `15` | …within this many minutes, before that address has to wait this long. |
+| `RECIPEBOX_SECURE_COOKIE` | off | Send the cookie over HTTPS only. On automatically when `RECIPEBOX_BASE_URL` starts with `https://`. |
 
-PowerShell example:
-
-```powershell
-$env:RECIPEBOX_ADMIN_PASSWORD_HASH = 'scrypt$32768$8$...'   # single quotes: the value contains $
-$env:RECIPEBOX_SECRET_KEY = '...'
-python -m recipebox serve
-```
+Only the password hash is stored, never the password.
 
 ### Signing in with Microsoft Entra ID
 
@@ -309,9 +311,33 @@ the push.
 > `RECIPEBOX_SECRET_KEY`, and set `RECIPEBOX_API_TOKEN` to protect the write API. To turn the
 > editor off completely, set `RECIPEBOX_READONLY=1`.
 
-Environment variables: `RECIPEBOX_RECIPES` (folder), `RECIPEBOX_TITLE`, `RECIPEBOX_BASE_PATH`,
-`RECIPEBOX_BASE_URL`, `RECIPEBOX_READONLY`, `RECIPEBOX_API_TOKEN`, plus the
-[admin login](#admin-login) variables.
+For every setting, see [Configuration](#configuration).
+
+## Configuration
+
+All settings are environment variables that start with `RECIPEBOX_`. The easiest way to set
+them is a `.env` file in the folder you run `python -m recipebox` from:
+
+```bash
+cp .env.example .env    # Windows: copy .env.example .env
+```
+
+[`.env.example`](.env.example) lists every setting with its default and a short explanation.
+
+How `.env` is read:
+* An empty value (`RECIPEBOX_TITLE=`) or a missing line means "use the default".
+* Values are taken literally. To include `$` or `#`, wrap the value in single quotes, for
+  example `RECIPEBOX_ADMIN_PASSWORD_HASH='scrypt$32768$...'`. `hash-password --save` does
+  this for you.
+* Real environment variables take priority over `.env`. CI and hosting services, such as the
+  Pages workflow and Cloudflare, keep using their own settings.
+* To use a different file, set `RECIPEBOX_ENV_FILE=/path/to/file`.
+* Restart `serve` after changing `.env`.
+* An invalid value, such as `RECIPEBOX_SESSION_HOURS=forever`, stops the command with a message
+  naming the setting.
+
+`.env` holds secrets, such as your password hash and secret key. It's in `.gitignore`; don't
+commit it. `.env.example` is committed and should contain no secrets.
 
 ## Instagram import (future)
 
@@ -336,6 +362,7 @@ The scaffold lives in `recipebox/importers/`:
 recipebox/
   app.py          FastAPI: pages, editor, REST + static-compatible JSON
   auth.py         admin login: password (scrypt) and Microsoft Entra ID (OIDC via msal)
+  config.py       settings: .env loading and typed RECIPEBOX_* values
   build.py        static site generator (published recipes only)
   publish.py      Publish button: drafts → published, git commit + push of recipes/
   models.py       pydantic schema        storage.py   YAML read/write
