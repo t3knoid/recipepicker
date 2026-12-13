@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Publish · {{ site.title }}{% endblock %}
+{% block meta %}<meta name="robots" content="noindex">{% endblock %}
+{% block content %}
+<h1>Publish</h1>
+<p class="muted">Publishing marks drafts as published, commits the recipe files to git and pushes them.
+  GitHub Pages (or Cloudflare Pages) then rebuilds the public site, usually within a minute or two.</p>
+
+{% if result %}
+  {% if result.pushed %}
+  <p class="success"><strong>Published.</strong>
+    {% if result.published %}{{ result.published|join(', ') }}.{% endif %}</p>
+  {% else %}
+  <p class="error"><strong>Not published yet.</strong>
+    {% if result.commit %}Your changes are committed on this computer, but the push to GitHub failed.{% endif %}</p>
+  {% endif %}
+  <ul class="small">{% for line in result.log %}<li>{{ line }}</li>{% endfor %}</ul>
+{% endif %}
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+{% if info.ok %}
+<p class="small muted">Pushing branch <strong>{{ info.branch }}</strong> to <strong>{{ info.upstream or info.remote }}</strong>.
+  {% if info.branch not in ('main', 'master') %}The publish workflow builds from <code>main</code>, so this branch won't update the site.{% endif %}</p>
+
+<form method="post" action="{{ url('publish/') }}" class="editor publish">
+  {% if changes %}
+  <table class="changes">
+    <thead><tr><th><input type="checkbox" checked aria-label="Select all" data-select-all></th><th>Recipe</th><th>Change</th></tr></thead>
+    <tbody>
+    {% for c in changes %}
+      <tr>
+        <td><input type="checkbox" name="slug" value="{{ c.slug }}" checked aria-label="Publish {{ c.title }}"></td>
+        <td>{% if c.kind == 'deleted' %}{{ c.title }}{% else %}<a href="{{ url('recipes/' ~ c.slug ~ '/') }}">{{ c.title }}</a>{% endif %}</td>
+        <td>
+          {% if c.kind == 'deleted' %}<span class="badge del">deleted</span>
+          {% elif c.draft %}<span class="badge draft">draft</span> {{ 'new' if c.kind == 'new' else '' }}
+          {% elif c.kind == 'new' %}<span class="badge">new</span>
+          {% else %}<span class="badge">changed</span>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <label>Commit message <small class="muted">optional</small>
+    <input name="message" placeholder="Describes what changed, e.g. Add chicken adobo"></label>
+  {% else %}
+  <p>Nothing to publish: every saved recipe is already on the public site.</p>
+  {% endif %}
+
+  {% if info.unpushed %}
+  <p class="notice">{{ info.unpushed }} commit{{ 's' if info.unpushed != 1 }} on this computer {{ "haven't" if info.unpushed != 1 else "hasn't" }} been pushed yet. Publishing pushes {{ 'them' if info.unpushed != 1 else 'it' }} too.</p>
+  {% endif %}
+
+  {% if changes or info.unpushed %}
+  <div class="actions"><button class="btn" type="submit">{{ 'Publish selected' if changes else 'Push to GitHub' }}</button></div>
+  {% endif %}
+</form>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+  document.querySelectorAll("[data-select-all]").forEach((all) => all.addEventListener("change", () => {
+    document.querySelectorAll('input[name="slug"]').forEach((b) => (b.checked = all.checked));
+  }));
+</script>
+{% endblock %}

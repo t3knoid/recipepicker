@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Tags · {{ site.title }}{% endblock %}
+{% block content %}
+<h1>Tags</h1>
+<p class="tagcloud">
+  {% for tag, n in tags.items() %}
+  <a class="tag" href="{{ url('tags/' ~ (tag|slugify) ~ '/') }}">{{ tag }} <small>{{ n }}</small></a>
+  {% endfor %}
+</p>
+{% endblock %}

@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Admin login · {{ site.title }}{% endblock %}
+{% block meta %}<meta name="robots" content="noindex">{% endblock %}
+{% block content %}
+<div class="login">
+  <h1>Admin login</h1>
+  <p class="muted">Log in to add and edit recipes.</p>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+  {% if auth.entra_enabled %}
+  <p><a class="btn entra" href="{{ url('login/entra/') }}?next={{ next|urlencode }}">Sign in with Microsoft</a></p>
+  {% endif %}
+
+  {% if auth.password_enabled %}
+  {% if auth.entra_enabled %}<p class="muted or">or</p>{% endif %}
+  <form class="editor" method="post" action="{{ url('login/') }}">
+    <input type="hidden" name="next" value="{{ next }}">
+    <label>Username <input name="username" autocomplete="username" required autofocus></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+    <div class="actions"><button class="btn" type="submit">Log in</button></div>
+  </form>
+  {% endif %}
+
+  {% if auth.default_password_active %}
+  <div class="notice">
+    <p><strong>Default login:</strong> username <code>admin</code>, password <code>admin</code>.
+      It only works on this computer (localhost).</p>
+    <p>To set your own password, run <code>python -m recipebox hash-password</code>, put the result
+      in <code>RECIPEBOX_ADMIN_PASSWORD_HASH</code>, and restart the server. Setting a password or
+      Microsoft Entra ID turns the default off. See the README for details.</p>
+  </div>
+  {% endif %}
+  {% if secret_is_random and auth.any_enabled %}
+  <p class="muted small">Tip: set <code>RECIPEBOX_SECRET_KEY</code> so you stay logged in when the server restarts.</p>
+  {% endif %}
+</div>
+{% endblock %}

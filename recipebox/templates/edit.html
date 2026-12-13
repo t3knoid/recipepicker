@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit ' ~ r.title if r else 'New recipe' }} · {{ site.title }}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url('static/vendor/quill/quill.snow.css') }}">
+{% endblock %}
+{% block content %}
+<h1>{{ 'Edit recipe' if r else 'New recipe' }}</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+<form id="recipe-form" class="editor" method="post">
+  <div class="row">
+    <label class="grow">Title <input name="title" required value="{{ f.title }}"></label>
+    <label>URL slug <input name="slug" value="{{ f.slug }}" placeholder="auto from title"></label>
+  </div>
+  <div class="row">
+    <label>Servings <input name="servings" type="number" step="any" min="0" value="{{ f.servings }}" placeholder="e.g. 4"></label>
+    <label>Unit <input name="yield_unit" value="{{ f.yield_unit or 'servings' }}"></label>
+    <label>Prep <input name="prep_time" value="{{ f.prep_time }}" placeholder="15 min"></label>
+    <label>Cook <input name="cook_time" value="{{ f.cook_time }}" placeholder="1 hr"></label>
+    <label>Total <input name="total_time" value="{{ f.total_time }}"></label>
+  </div>
+  <label>Tags <small class="muted">comma separated</small>
+    <input name="tags" list="taglist" value="{{ f.tags }}" placeholder="Filipino, Pork, BBQ">
+  </label>
+  <datalist id="taglist">{% for t in all_tags %}<option value="{{ t }}">{% endfor %}</datalist>
+  <label>Image URL <input name="image" value="{{ f.image }}" placeholder="https://…"></label>
+
+  <div class="field">
+    <span class="label">Description</span>
+    <div class="rte" data-name="description">{{ f.description|safe }}</div>
+  </div>
+
+  <label>Ingredients <small class="muted">one per line · start a line with <code>#</code> for a sub-list, e.g. <code># Marinade</code> · quantities at the start of a line scale automatically</small>
+    <textarea name="ingredients_text" rows="14" spellcheck="false">{{ f.ingredients_text }}</textarea>
+  </label>
+
+  <div class="field">
+    <span class="label">Directions</span>
+    <div class="rte" data-name="instructions">{{ f.instructions|safe }}</div>
+  </div>
+  <div class="field">
+    <span class="label">Notes</span>
+    <div class="rte" data-name="notes">{{ f.notes|safe }}</div>
+  </div>
+
+  <fieldset>
+    <legend>Original source <small class="muted">optional</small></legend>
+    <div class="row">
+      <label class="grow">Name <input name="source_name" value="{{ f.source_name }}" placeholder="Grandma, NYT Cooking, @chef on Instagram"></label>
+      <label class="grow">Author <input name="source_author" value="{{ f.source_author }}"></label>
+    </div>
+    <label>URL <input name="source_url" type="url" value="{{ f.source_url }}"></label>
+    <label>Notes <input name="source_notes" value="{{ f.source_notes }}" placeholder="adapted: halved the sugar"></label>
+  </fieldset>
+
+  <label class="check"><input type="checkbox" name="needs_review" value="1" {{ 'checked' if f.needs_review }}> Needs review</label>
+
+  <div class="actions">
+    <button class="btn" type="submit">{{ 'Save' if r and not r.draft else 'Save draft' }}</button>
+    <button class="btn ghost" type="submit" formaction="{{ url('recipes/' ~ r.slug ~ '/preview/') if r else url('new/preview/') }}"
+            formtarget="recipe-preview" formnovalidate title="Open the unsaved recipe in another tab">Preview</button>
+    <a href="{{ url('recipes/' ~ r.slug ~ '/') if r else url() }}">Cancel</a>
+  </div>
+  <p class="muted small">Saving keeps your changes on this computer. They appear on the public site after you
+    <a href="{{ url('publish/') }}">Publish</a>.</p>
+</form>
+
+{% if r %}
+<form method="post" action="{{ url('recipes/' ~ r.slug ~ '/delete/') }}" onsubmit="return confirm('Delete this recipe? The YAML file will be removed.')">
+  <button class="btn danger small" type="submit">Delete recipe</button>
+</form>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="{{ url('static/vendor/quill/quill.js') }}"></script>
+<script src="{{ url('static/editor.js') }}"></script>
+{% endblock %}

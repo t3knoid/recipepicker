@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ site.title }}{% endblock %}</title>
+  {% block meta %}{% endblock %}
+  <link rel="stylesheet" href="{{ url('static/style.css') }}">
+  {% block head %}{% endblock %}
+</head>
+<body data-base="{{ site.base_path }}">
+  <header class="topbar">
+    <a class="brand" href="{{ url() }}">{{ site.title }}</a>
+    <nav>
+      <a href="{{ url('az/') }}">A–Z</a>
+      <a href="{{ url('tags/') }}">Tags</a>
+      {% if can_edit %}<a class="btn small" href="{{ url('new/') }}">+ New recipe</a>
+      <a href="{{ url('publish/') }}" title="Publish saved recipes to the public site">Publish{% if pending %} <span class="count">{{ pending }}</span>{% endif %}</a>{% endif %}
+    </nav>
+    {% if admin %}
+    <form class="who" method="post" action="{{ url('logout/') }}">
+      <span class="muted small" title="Signed in with {{ 'Microsoft Entra ID' if admin.method == 'entra' else 'password' }}">{{ admin.name }}</span>
+      <button class="linklike small" type="submit">Log out</button>
+    </form>
+    {% endif %}
+    <form class="searchbox" action="{{ url('search/') }}" method="get" role="search">
+      <input type="search" name="q" placeholder="Search recipes, ingredients, tags…" value="{{ q|default('') }}" aria-label="Search">
+    </form>
+  </header>
+  <main>
+    {% if admin and admin.default_password %}
+    <p class="notice">You're using the default admin password. Run <code>python -m recipebox hash-password</code>
+      to set your own.</p>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer>
+    <a href="{{ url('api/v1/recipes.json') }}">JSON API</a>
+    {% if not site.static_mode %} · <a href="/docs">API docs</a>{% endif %}
+    {% if site.editable and not admin %} · <a href="{{ url('login/') }}">Admin login</a>{% endif %}
+  </footer>
+  <script src="{{ url('static/app.js') }}" defer></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,21 @@
+title: Peanut Noodles
+slug: peanut-noodles
+description: <p>A quick lunch.</p>
+servings: 1
+tags:
+- Noodles
+- Vegan
+source:
+  name: Example Kitchen
+  url: https://example.com/noodles
+  imported_from: blogger
+  imported_url: https://example.blogspot.com/2026/01/peanut-noodles.html
+  imported_at: '2026-12-13T13:16:01+00:00'
+ingredients:
+- items:
+  - 100 g noodles
+  - 2 tbsp peanut butter
+  - 1 tsp chili oil
+instructions: <ol><li>Cook the noodles.</li><li>Whisk the dressing and toss.</li></ol>
+created: '2026-01-05T12:00:00.000-05:00'
+updated: '2026-01-05T12:00:00.000-05:00'

@@ -1,0 +1,2 @@
+# Only needed for Microsoft Entra ID login:
+msal>=1.28

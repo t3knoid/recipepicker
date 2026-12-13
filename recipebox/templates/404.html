@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block title %}Not found · {{ site.title }}{% endblock %}
+{% block content %}
+<h1>Not found</h1>
+<p>That recipe isn't here. Try <a href="{{ url('search/') }}">searching</a> or the <a href="{{ url('az/') }}">A–Z index</a>.</p>
+{% endblock %}

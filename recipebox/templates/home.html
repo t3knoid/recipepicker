@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="hero">
+  <h1>{{ site.title }}</h1>
+  <p class="muted">{{ count }} recipes · {{ tags|length }} tags</p>
+</section>
+
+<h2>Recently added</h2>
+<ul class="cards">
+  {% for r in recent %}
+  {% include "_card.html" %}
+  {% endfor %}
+</ul>
+
+<h2>Browse by tag</h2>
+<p class="tagcloud">
+  {% for tag, n in tags.items() %}
+  <a class="tag" href="{{ url('tags/' ~ (tag|slugify) ~ '/') }}">{{ tag }} <small>{{ n }}</small></a>
+  {% endfor %}
+</p>
+<p><a href="{{ url('az/') }}">See every recipe A–Z →</a></p>
+{% endblock %}

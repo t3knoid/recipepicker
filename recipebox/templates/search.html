@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Search · {{ site.title }}{% endblock %}
+{% block content %}
+<h1>Search</h1>
+<form class="bigsearch" action="{{ url('search/') }}" method="get">
+  <input id="q" type="search" name="q" value="{{ q|default('') }}" placeholder="e.g. pork adobo, coconut, gluten-free" autofocus>
+</form>
+<p id="search-status" class="muted"></p>
+<ul id="search-results" class="cards"></ul>
+<noscript><p>Search needs JavaScript. Try the <a href="{{ url('az/') }}">A–Z index</a> or <a href="{{ url('tags/') }}">tags</a>.</p></noscript>
+{% endblock %}

@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}{{ r.title }} · {{ site.title }}{% endblock %}
+{% block meta %}
+<meta name="description" content="{{ (r.description|plaintext)[:160] }}">
+{% if preview %}<meta name="robots" content="noindex">{% else %}
+<script type="application/ld+json">{{ jsonld|safe }}</script>{% endif %}
+{% endblock %}
+{% block content %}
+{% if preview %}
+<p class="preview-banner"><strong>Preview</strong> — not saved. Close this tab and click <em>Save</em> in the editor to keep your changes.</p>
+{% endif %}
+<article class="recipe" data-slug="{{ r.slug }}">
+  <header>
+    <h1>{{ r.title }}</h1>
+    {% if r.draft and can_edit and not preview %}
+    <p class="notice draft">Draft: only you can see this recipe. <a href="{{ url('publish/') }}">Publish</a> it to put it on the public site.</p>
+    {% endif %}
+    {% if r.needs_review and can_edit and not preview %}
+    <p class="notice">Imported automatically — check the ingredients and steps, then untick "needs review".</p>
+    {% endif %}
+    <p class="tags">{% for t, ts in r.tag_slugs %}<a class="tag" href="{{ url('tags/' ~ ts ~ '/') }}">{{ t }}</a>{% endfor %}</p>
+    <dl class="meta">
+      {% if r.prep_time %}<div><dt>Prep</dt><dd>{{ r.prep_time }}</dd></div>{% endif %}
+      {% if r.cook_time %}<div><dt>Cook</dt><dd>{{ r.cook_time }}</dd></div>{% endif %}
+      {% if r.total_time %}<div><dt>Total</dt><dd>{{ r.total_time }}</dd></div>{% endif %}
+      {% if r.servings %}<div><dt>Makes</dt><dd>{{ r.servings|num }} {{ r.yield_unit }}</dd></div>{% endif %}
+    </dl>
+    {% if can_edit and not preview %}<p><a class="btn small" href="{{ url('recipes/' ~ r.slug ~ '/edit/') }}">Edit</a></p>{% endif %}
+  </header>
+
+  {% if r.image %}<img class="hero-img" src="{{ r.image }}" alt="{{ r.title }}">{% endif %}
+  {% if r.description %}<div class="description">{{ r.description|safe }}</div>{% endif %}
+
+  <section class="ingredients">
+    <div class="ing-head">
+      <h2>Ingredients</h2>
+      <div class="scaler" data-base="{{ r.servings or '' }}" data-unit="{{ r.yield_unit }}">
+        {% if r.servings %}
+        <button type="button" data-step="-1" aria-label="Fewer">−</button>
+        <label><input type="number" min="0.25" step="any" value="{{ r.servings|num }}" class="servings" aria-label="Servings"> {{ r.yield_unit }}</label>
+        <button type="button" data-step="1" aria-label="More">+</button>
+        {% else %}
+        <span class="muted">Scale</span>
+        {% for f, label in [(0.5,'½×'),(1,'1×'),(2,'2×'),(3,'3×')] %}
+        <button type="button" data-factor="{{ f }}" class="{{ 'on' if f == 1 }}">{{ label }}</button>
+        {% endfor %}
+        {% endif %}
+        <button type="button" class="reset" hidden>reset</button>
+      </div>
+    </div>
+    {% for g in r.ingredients %}
+      {% if g.name %}<h3>{{ g.name }}</h3>{% endif %}
+      <ul>{% for line in g['items'] %}<li>{{ line|ingredient }}</li>{% endfor %}</ul>
+    {% endfor %}
+  </section>
+
+  {% if r.instructions %}
+  <section class="instructions">
+    <h2>Directions</h2>
+    {{ r.instructions|safe }}
+  </section>
+  {% endif %}
+
+  {% if r.notes %}
+  <section class="notes"><h2>Notes</h2>{{ r.notes|safe }}</section>
+  {% endif %}
+
+  {% if r.source and (r.source.name or r.source.url or r.source.author or r.source.imported_url) %}
+  <section class="source">
+    <h2>Source</h2>
+    <p>
+    {% if r.source.url %}<a href="{{ r.source.url }}" rel="noopener">{{ r.source.name or r.source.url }}</a>
+    {% elif r.source.name %}{{ r.source.name }}{% endif %}
+    {% if r.source.author %} by {{ r.source.author }}{% endif %}
+    </p>
+    {% if r.source.notes %}<p class="muted">{{ r.source.notes }}</p>{% endif %}
+    {% if r.source.imported_url %}<p class="muted small">Archived from <a href="{{ r.source.imported_url }}">{{ r.source.imported_from or 'original post' }}</a>.</p>{% endif %}
+  </section>
+  {% endif %}
+</article>
+{% endblock %}

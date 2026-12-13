@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}{{ heading }} · {{ site.title }}{% endblock %}
+{% block content %}
+<h1>{{ heading }}</h1>
+{% if groups %}
+<nav class="az-jump">{% for letter, _ in groups %}<a href="#az-{{ letter }}">{{ letter }}</a>{% endfor %}</nav>
+{% for letter, items in groups %}
+<h2 id="az-{{ letter }}">{{ letter }}</h2>
+<ul class="cards">{% for r in items %}{% include "_card.html" %}{% endfor %}</ul>
+{% endfor %}
+{% else %}
+<ul class="cards">{% for r in recipes %}{% include "_card.html" %}{% endfor %}</ul>
+{% endif %}
+{% endblock %}

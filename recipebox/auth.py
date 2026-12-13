@@ -1,0 +1,206 @@
+"""Admin login for the editor: a local password and/or Microsoft Entra ID (OpenID Connect).
+
+Configuration (environment variables):
+
+  RECIPEBOX_SECRET_KEY            signs the session cookie. Set it, or every restart logs you out.
+  RECIPEBOX_ADMIN_USER            local admin username (default: admin)
+  RECIPEBOX_ADMIN_PASSWORD_HASH   from `python -m recipebox hash-password`; enables password login.
+                                  Until this (or Entra ID) is set, admin/admin works from localhost only.
+
+  RECIPEBOX_ENTRA_TENANT_ID       directory (tenant) ID of your Entra app registration
+  RECIPEBOX_ENTRA_CLIENT_ID       application (client) ID
+  RECIPEBOX_ENTRA_CLIENT_SECRET   client secret value
+  RECIPEBOX_ENTRA_ADMINS          comma-separated emails / UPNs / object IDs allowed in
+  RECIPEBOX_ENTRA_ADMIN_ROLE      app role that also grants access (default: Recipes.Admin)
+  RECIPEBOX_ENTRA_REDIRECT_URI    override the callback URL (needed behind a reverse proxy)
+
+Entra login is enabled when tenant, client ID and secret are all set. It needs `pip install msal`.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import os
+import re
+import secrets
+import time
+from dataclasses import dataclass, field
+
+DEFAULT_PASSWORD = "admin"
+LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
+
+_GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+
+
+# ---------------------------------------------------------------- passwords
+def _b64(b: bytes) -> str:
+    return base64.urlsafe_b64encode(b).decode().rstrip("=")
+
+
+def _unb64(s: str) -> bytes:
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def hash_password(password: str, *, n: int = 2**15, r: int = 8, p: int = 1) -> str:
+    """scrypt hash, stored as scrypt$n$r$p$salt$hash."""
+    salt = secrets.token_bytes(16)
+    dk = hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, maxmem=2**26, dklen=32)
+    return f"scrypt${n}${r}${p}${_b64(salt)}${_b64(dk)}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        algo, n, r, p, salt, dk = stored.strip().split("$")
+        if algo != "scrypt":
+            return False
+        expected = _unb64(dk)
+        got = hashlib.scrypt(password.encode(), salt=_unb64(salt), n=int(n), r=int(r), p=int(p),
+                             maxmem=2**26, dklen=len(expected))
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(got, expected)
+
+
+# ---------------------------------------------------------------- config
+@dataclass
+class AuthConfig:
+    secret_key: str = ""
+    secret_is_random: bool = False
+    admin_user: str = "admin"
+    password_hash: str | None = None
+    entra_tenant: str | None = None
+    entra_client_id: str | None = None
+    entra_client_secret: str | None = None
+    entra_admins: set[str] = field(default_factory=set)
+    entra_admin_role: str = "Recipes.Admin"
+    entra_redirect_uri: str | None = None
+    session_hours: float = 8
+
+    @classmethod
+    def from_env(cls) -> "AuthConfig":
+        e = os.environ.get
+        key = e("RECIPEBOX_SECRET_KEY", "")
+        return cls(
+            secret_key=key or secrets.token_urlsafe(32), secret_is_random=not key,
+            admin_user=e("RECIPEBOX_ADMIN_USER") or "admin",
+            password_hash=e("RECIPEBOX_ADMIN_PASSWORD_HASH") or None,
+            entra_tenant=e("RECIPEBOX_ENTRA_TENANT_ID") or None,
+            entra_client_id=e("RECIPEBOX_ENTRA_CLIENT_ID") or None,
+            entra_client_secret=e("RECIPEBOX_ENTRA_CLIENT_SECRET") or None,
+            entra_admins={x.strip().lower() for x in (e("RECIPEBOX_ENTRA_ADMINS") or "").split(",") if x.strip()},
+            entra_admin_role=e("RECIPEBOX_ENTRA_ADMIN_ROLE") or "Recipes.Admin",
+            entra_redirect_uri=e("RECIPEBOX_ENTRA_REDIRECT_URI") or None,
+        )
+
+    @property
+    def default_password_active(self) -> bool:
+        """admin/admin works until a real password or Entra ID is configured (localhost only)."""
+        return not self.password_hash and not self.entra_enabled
+
+    @property
+    def password_enabled(self) -> bool:
+        return bool(self.password_hash) or self.default_password_active
+
+    def check_password(self, password: str) -> bool:
+        if self.password_hash:
+            return verify_password(password, self.password_hash)
+        if self.default_password_active:
+            return hmac.compare_digest(password.encode(), DEFAULT_PASSWORD.encode())
+        return False
+
+    @property
+    def entra_enabled(self) -> bool:
+        return bool(self.entra_tenant and self.entra_client_id and self.entra_client_secret)
+
+    @property
+    def any_enabled(self) -> bool:
+        return self.password_enabled or self.entra_enabled
+
+
+# ---------------------------------------------------------------- brute-force guard
+class LoginThrottle:
+    """At most `limit` failed password attempts per client address per `window` seconds."""
+
+    def __init__(self, limit: int = 5, window: float = 900):
+        self.limit, self.window = limit, window
+        self._fails: dict[str, list[float]] = {}
+
+    def _recent(self, key: str) -> list[float]:
+        now = time.monotonic()
+        recent = [t for t in self._fails.get(key, []) if now - t < self.window]
+        self._fails[key] = recent
+        return recent
+
+    def blocked(self, key: str) -> bool:
+        return len(self._recent(key)) >= self.limit
+
+    def fail(self, key: str) -> None:
+        self._recent(key).append(time.monotonic())
+
+    def reset(self, key: str) -> None:
+        self._fails.pop(key, None)
+
+
+# ---------------------------------------------------------------- Entra ID
+class EntraError(Exception):
+    pass
+
+
+class EntraLogin:
+    """Authorization-code flow (with PKCE) via MSAL, which also validates the ID token."""
+
+    def __init__(self, cfg: AuthConfig):
+        self.cfg = cfg
+        self._msal_app = None
+
+    def client(self):
+        if self._msal_app is None:
+            try:
+                import msal
+            except ImportError as e:  # pragma: no cover - depends on environment
+                raise EntraError("Entra ID login needs the msal package: pip install msal") from e
+            self._msal_app = msal.ConfidentialClientApplication(
+                self.cfg.entra_client_id, client_credential=self.cfg.entra_client_secret,
+                authority=f"https://login.microsoftonline.com/{self.cfg.entra_tenant}")
+        return self._msal_app
+
+    def start(self, redirect_uri: str) -> tuple[str, dict]:
+        """Returns (URL to send the browser to, flow state to keep in the session)."""
+        flow = self.client().initiate_auth_code_flow(scopes=[], redirect_uri=redirect_uri,
+                                                      prompt="select_account")
+        url = flow.pop("auth_uri")
+        flow.pop("claims_challenge", None)
+        return url, flow
+
+    def finish(self, flow: dict, params: dict) -> dict:
+        """Exchange the code; return the admin's identity or raise EntraError."""
+        if not flow:
+            raise EntraError("Login session expired. Please try again.")
+        try:
+            result = self.client().acquire_token_by_auth_code_flow(flow, params)
+        except ValueError as e:  # state mismatch etc.
+            raise EntraError("Login response didn't match this session. Please try again.") from e
+        if "error" in result:
+            raise EntraError(result.get("error_description") or result["error"])
+        claims = result.get("id_token_claims") or {}
+        return self.authorize(claims)
+
+    def authorize(self, claims: dict) -> dict:
+        tenant = self.cfg.entra_tenant or ""
+        if _GUID.match(tenant) and claims.get("tid", "").lower() != tenant.lower():
+            raise EntraError("That account belongs to a different organization.")
+        ids = {str(claims.get(k, "")).lower() for k in ("oid", "preferred_username", "email", "upn")} - {""}
+        roles = set(claims.get("roles") or [])
+        if not (ids & self.cfg.entra_admins or self.cfg.entra_admin_role in roles):
+            who = claims.get("preferred_username") or claims.get("email") or claims.get("oid", "this account")
+            raise EntraError(f"{who} isn't allowed to edit recipes.")
+        name = claims.get("name") or claims.get("preferred_username") or claims.get("oid")
+        return {"name": name, "method": "entra", "oid": claims.get("oid")}
+
+
+def safe_next(target: str | None, default: str = "/") -> str:
+    """Only allow redirects to a path on this site."""
+    if not target or not target.startswith("/") or target.startswith(("//", "/\\")):
+        return default
+    return target
