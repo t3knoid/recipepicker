@@ -43,31 +43,79 @@ git rm -q recipes/*.yaml
 git commit -m "Start with an empty recipe box"
 ```
 
-### 3. Install and set up your login
+### 3. Install
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate          # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -r requirements-dev.txt
-cp .env.example .env                       # Windows: copy .env.example .env
-python -m recipebox hash-password --save   # choose your admin password
 ```
 
-Settings live in `.env`; see [Configuration](#configuration). `hash-password --save` asks for a
-password of at least 12 characters (change the minimum with
-`RECIPEBOX_MIN_PASSWORD_LENGTH`). It then writes the password's hash, and a random
-`RECIPEBOX_SECRET_KEY` if you don't have one, into `.env`. `.env` holds secrets, and git
-ignores it so it doesn't get committed.
+### 4. Configure your settings
 
-Until you set a password, you can log in as `admin` with the password `admin`, but only from
-the same computer. To sign in with a Microsoft work account instead, see
-[Admin login](#admin-login).
+Settings go in a file called `.env` in the project folder. Create it from the example:
 
-### 4. Name your site
+```bash
+cp .env.example .env               # Windows: copy .env.example .env
+```
 
-The default name is "Recipe Picker". To use your own name on your computer, set
-`RECIPEBOX_TITLE` in `.env`, for example `RECIPEBOX_TITLE=Mia's Kitchen`. For the published
-site, see step 6.
+`.env` holds secrets. Git ignores it so it never gets committed. Don't share it.
+
+**Set these three.** One command sets all of them:
+
+```bash
+python -m recipebox hash-password --save
+```
+
+It asks for your admin password, then writes the password's hash, plus a new secret key and API
+token if you don't have them yet, into `.env`. Running it again later changes only the password.
+Your existing secret key and API token stay as they are.
+
+| Setting | What it's for |
+|---|---|
+| `RECIPEBOX_ADMIN_PASSWORD_HASH` | Your admin password (at least 12 characters), stored as a hash rather than the password itself. Without it, the only login is `admin` / `admin`, and only on this computer. |
+| `RECIPEBOX_SECRET_KEY` | Signs your login cookie. Without it, a new random key is made each time the server starts, so every restart logs you out. |
+| `RECIPEBOX_API_TOKEN` | Protects the REST API's write endpoints. Without it, anything that can reach the server can add, change or delete recipes through the API, without logging in. Programs that use the API send it as `Authorization: Bearer <token>`. |
+
+To create a secret key or API token yourself, for example to replace one, run:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+This prints a random 43-character value. Paste it into `.env` in single quotes, then restart
+`serve`. Use a different value for the secret key and the API token, so that if one leaks, the
+other stays safe. Replacing the secret key logs you out. Replacing the API token makes the old
+token stop working.
+
+**Also worth setting:**
+
+| Setting | Example | Why |
+|---|---|---|
+| `RECIPEBOX_TITLE` | `Mia's Kitchen` | Your site's name, instead of "Recipe Picker". This sets it in the editor; set it on GitHub too for the published site (step 6). |
+| `RECIPEBOX_ADMIN_USER` | `mia` | Your login name, instead of `admin`. |
+| `RECIPEBOX_MIN_PASSWORD_LENGTH` | `16` | Require longer passwords. Set it before you run `hash-password`. |
+| `RECIPEBOX_SESSION_HOURS` | `24` | How long you stay logged in without activity (default 8). |
+
+A finished `.env` looks like this:
+
+```bash
+RECIPEBOX_ADMIN_PASSWORD_HASH='scrypt$32768$8$1$...'    # written by hash-password --save
+RECIPEBOX_SECRET_KEY='...'                              # written by hash-password --save
+RECIPEBOX_API_TOKEN='...'                               # written by hash-password --save
+RECIPEBOX_TITLE=Mia's Kitchen
+RECIPEBOX_ADMIN_USER=mia
+```
+
+Keep the single quotes around values that contain `$`. Restart `serve` after you change `.env`.
+
+To sign in with a Microsoft work account, see
+[Signing in with Microsoft Entra ID](#signing-in-with-microsoft-entra-id). Every other setting
+is described in [`.env.example`](.env.example) and under [Configuration](#configuration).
+
+Leave `RECIPEBOX_BASE_URL` out of your local `.env`. The publish workflow sets it for the
+public site. If it starts with `https://`, the editor's login cookie becomes HTTPS-only, and
+your browser may refuse it on `http://127.0.0.1`.
 
 ### 5. Add recipes
 
@@ -86,8 +134,8 @@ these files by hand (see [Recipe file format](#recipe-file-format)).
    click **I understand my workflows, go ahead and enable them**. GitHub turns Actions off in
    new forks.
 2. Go to **Settings → Pages** and set **Source** to **GitHub Actions**.
-3. Optional: to set the site name, go to **Settings → Secrets and variables → Actions →
-   Variables** and add a variable called `RECIPEBOX_TITLE`.
+3. Optional: set your site's name as a GitHub variable. See
+   [GitHub secrets and variables](#github-secrets-and-variables) below.
 4. In the editor, click **Publish** in the top bar, check the recipes you want to publish, and
    click **Publish selected**. This commits the recipe files and pushes them to GitHub for you.
    It uses your normal git sign-in, so run `git push` once in a terminal first if you've never
@@ -99,6 +147,30 @@ minute. Your site will be at `https://<you>.github.io/recipepicker/`. Progress s
 next build picks it up.
 
 To host on Cloudflare Pages instead, see [Hosting for free](#hosting-for-free).
+
+#### GitHub secrets and variables
+
+These are under **Settings → Secrets and variables → Actions**. The publish workflow only builds
+the public, read-only site, so it needs very little.
+
+**Variables tab:** click **New repository variable**.
+
+| Name | Value | Required? |
+|---|---|---|
+| `RECIPEBOX_TITLE` | Your site's name, e.g. `Mia's Kitchen` | No. Without it, the site is called "Recipe Picker". Use the same name as in your `.env`. |
+
+**Secrets tab:** add nothing. The workflow publishes with the token GitHub gives every workflow
+run, and the site's address comes from your Pages settings, including a custom domain.
+
+Don't copy your `.env` values to GitHub:
+* `RECIPEBOX_ADMIN_PASSWORD_HASH`, `RECIPEBOX_SECRET_KEY`, `RECIPEBOX_API_TOKEN` and the
+  Entra ID settings are only used by the editor on your computer. The published site has no
+  login, so they'd do nothing there. Fewer copies of a secret means fewer places it can leak.
+* `RECIPEBOX_BASE_URL` and `RECIPEBOX_BASE_PATH` are set for you from your Pages settings.
+
+The only other place to check is **Settings → Environments → github-pages**, which GitHub
+creates on the first deploy. Leave its deployment rule on the default branch (`main`). If you
+add other rules there, `main` must still be allowed to deploy.
 
 From then on, adding a recipe works like this: run `serve`, add or edit recipes, then click
 **Publish**. See [Drafts and publishing](#drafts-and-publishing).
@@ -122,12 +194,13 @@ server, recipes are saved on that server's disk and are not pushed to GitHub. Se
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
 
-# 1. Browse at http://127.0.0.1:8000, then click "Admin login" at the bottom to edit.
-#    Default login on this computer: admin / admin
-python -m recipebox serve
-
-# 2. Set your own admin password (recommended; at least 12 characters). Saved to .env.
+# 1. Settings: create .env, then set your admin password (at least 12 characters).
+#    This writes RECIPEBOX_ADMIN_PASSWORD_HASH, RECIPEBOX_SECRET_KEY and RECIPEBOX_API_TOKEN into .env.
+cp .env.example .env              # Windows: copy .env.example .env
 python -m recipebox hash-password --save
+
+# 2. Browse at http://127.0.0.1:8000, then click "Admin login" at the bottom to edit
+python -m recipebox serve
 
 # 3. Preview the static build
 python -m recipebox build --out site && python -m http.server -d site 8080
@@ -302,6 +375,7 @@ the repository variable `RECIPEBOX_TITLE` to change the site name.
 * Build command: `pip install -r requirements.txt && python -m recipebox build --out site --base-url https://<project>.pages.dev`
 * Output directory: `site`
 * Environment variables: `PYTHON_VERSION=3.12`, and optionally `RECIPEBOX_TITLE` for the site name
+* Secrets: none. As with GitHub, don't add your `.env` secrets: the published site has no login.
 
 **Workflow:** run `serve` locally, add and edit recipes, then click **Publish**. Running
 `git commit` and `git push` yourself works too. Either host rebuilds within a minute or two of
@@ -323,6 +397,8 @@ cp .env.example .env    # Windows: copy .env.example .env
 ```
 
 [`.env.example`](.env.example) lists every setting with its default and a short explanation.
+For the ones to set first (admin password, secret key, title, API token), see
+[step 4 of Host your own Recipe Box](#4-configure-your-settings).
 
 How `.env` is read:
 * An empty value (`RECIPEBOX_TITLE=`) or a missing line means "use the default".

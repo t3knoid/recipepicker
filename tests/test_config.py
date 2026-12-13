@@ -89,6 +89,7 @@ def test_hash_password_respects_min_length(tmp_path, monkeypatch, capsys):
     run_hash_password(monkeypatch, "twenty-characters-ok", "twenty-characters-ok")
     out = capsys.readouterr().out
     assert "RECIPEBOX_ADMIN_PASSWORD_HASH='scrypt$" in out and "RECIPEBOX_SECRET_KEY='" in out
+    assert "RECIPEBOX_API_TOKEN='" in out
 
 
 def test_hash_password_save_writes_env(tmp_path, monkeypatch, capsys):
@@ -97,10 +98,19 @@ def test_hash_password_save_writes_env(tmp_path, monkeypatch, capsys):
                       args=("hash-password", "--save"))
     text = (tmp_path / ".env").read_text()
     assert "RECIPEBOX_TITLE=Mine" in text and "RECIPEBOX_SECRET_KEY=keep-this" in text  # not replaced
+    assert "Saved RECIPEBOX_ADMIN_PASSWORD_HASH, RECIPEBOX_API_TOKEN to" in capsys.readouterr().out
     os.environ.pop("RECIPEBOX_SECRET_KEY")
     load_env_file()
     assert verify_password("correct horse battery", os.environ["RECIPEBOX_ADMIN_PASSWORD_HASH"])
+    token = os.environ["RECIPEBOX_API_TOKEN"]
+    assert len(token) >= 40 and token != "keep-this"
+
+    # changing the password later keeps the existing secret key and API token
+    run_hash_password(monkeypatch, "another long password", "another long password",
+                      args=("hash-password", "--save"))
     assert "Saved RECIPEBOX_ADMIN_PASSWORD_HASH to" in capsys.readouterr().out
+    text = (tmp_path / ".env").read_text()
+    assert f"RECIPEBOX_API_TOKEN='{token}'" in text and text.count("RECIPEBOX_API_TOKEN") == 1
 
 
 def test_bad_setting_is_reported_clearly(tmp_path, monkeypatch):

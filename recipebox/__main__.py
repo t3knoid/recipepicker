@@ -37,7 +37,7 @@ def _main(argv=None):
 
     h = sub.add_parser("hash-password", help="make RECIPEBOX_ADMIN_PASSWORD_HASH for the admin login")
     h.add_argument("--save", action="store_true",
-                   help="write the hash (and a secret key, if missing) to the .env file")
+                   help="write the hash (plus a secret key and API token, if missing) to the .env file")
 
     t = sub.add_parser("import-text", help="(experimental) recipe text/caption -> YAML via an LLM")
     t.add_argument("file", type=Path)
@@ -77,8 +77,9 @@ def _main(argv=None):
         if getpass.getpass("Again: ") != pw:
             sys.exit("Passwords don't match.")
         values = {"RECIPEBOX_ADMIN_PASSWORD_HASH": hash_password(pw)}
-        if not os.environ.get("RECIPEBOX_SECRET_KEY"):
-            values["RECIPEBOX_SECRET_KEY"] = secrets.token_urlsafe(32)
+        for key in ("RECIPEBOX_SECRET_KEY", "RECIPEBOX_API_TOKEN"):  # create, but never replace
+            if not os.environ.get(key):
+                values[key] = secrets.token_urlsafe(32)
         if a.save:
             path = set_env_values(values)
             print(f"Saved {', '.join(values)} to {path}. Restart `serve` to use it.")
