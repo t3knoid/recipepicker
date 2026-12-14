@@ -99,13 +99,11 @@ admin ─────► my-recipes.azurewebsites.net   Azure App Service (F1, f
   overwrite a recipe that changed on GitHub since the last sync. A recipe edited in both places
   is reported as a conflict, and the editor's copy is kept.
 
-A longer, general write-up of App Service on the free tier, with Recipe Box as the example, is
-in [homelab-azure-app-service.md](homelab-azure-app-service.md).
 
 ### Free tier (F1) limits
 
 | Limit | What it means for Recipe Box |
-|---|---|
+| --- | --- |
 | 60 CPU minutes per day | Plenty for one admin editing recipes. Page views cost milliseconds. If the quota runs out, Azure stops the app until the daily reset. The public site isn't affected. |
 | No "Always On": the app unloads after about 20 idle minutes | The first visit after a break takes 10–30 seconds while the app starts. |
 | No custom domain or TLS certificate | Use `https://<name>.azurewebsites.net`. A custom domain such as `edit.example.com` needs at least the Basic (B1) tier, about US$13 a month. |
@@ -140,7 +138,9 @@ backtick for PowerShell.
 
 On GitHub, go to **Settings → Developer settings → Personal access tokens → Fine-grained
 tokens → Generate new token**:
-* **Repository access:** *Only select repositories*: your recipe repository.
+
+* **Repository access:** *Only select 
+* repositories*: your recipe repository.
 * **Permissions:** *Contents: Read and write*. Nothing else.
 * **Expiration:** your choice. When the token expires, Publish shows "GitHub rejected the
   token". Create a new one and update `RECIPEBOX_GITHUB_TOKEN` (step 3).

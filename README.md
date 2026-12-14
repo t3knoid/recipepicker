@@ -49,7 +49,7 @@ To run your own copy of the site, start with [Getting started](docs/getting-star
 ## Documentation
 
 | Document | Contents |
-|---|---|
+| --- |--- |
 | [Getting started](docs/getting-started.md) | Fork, install, configure and run the editor on your computer |
 | [Architecture](docs/architecture.md) | How the static site and the editor are split and hosted, and why |
 | [Deployment](docs/deploy.md) | Public site on GitHub Pages or Cloudflare Pages; the editor on Azure App Service; GitHub variables |
@@ -59,7 +59,6 @@ To run your own copy of the site, start with [Getting started](docs/getting-star
 | [Recipe file format](docs/recipe-format.md) | The YAML fields, and how ingredient scaling works |
 | [API](docs/api.md) | The live REST API and the static JSON API |
 | [Importing recipes](docs/importing.md) | Experimental import from text and Instagram |
-| [Azure App Service on the free tier](docs/homelab-azure-app-service.md) | A general write-up of hosting a Python app on App Service F1, using Recipe Box as the example |
 
 ## License
 
