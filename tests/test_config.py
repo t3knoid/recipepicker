@@ -126,3 +126,14 @@ def test_configurable_login_lockout(tmp_path):
     assert c.post("/login/", data=bad).status_code == 401
     r = c.post("/login/", data=bad)
     assert r.status_code == 429 and "Try again in 1 minute." in r.text
+
+
+def test_unresolved_key_vault_reference_stops_the_app(tmp_path, monkeypatch):
+    from recipebox.app import app_from_env
+    monkeypatch.setenv("RECIPEBOX_RECIPES", str(tmp_path))
+    monkeypatch.setenv("RECIPEBOX_SECRET_KEY", "@Microsoft.KeyVault(VaultName=kv-x;SecretName=secret-key)")
+    monkeypatch.setenv("RECIPEBOX_API_TOKEN", "fine")
+    with pytest.raises(ConfigError, match="RECIPEBOX_SECRET_KEY from Key Vault"):
+        app_from_env()
+    monkeypatch.setenv("RECIPEBOX_SECRET_KEY", "a-resolved-value")
+    assert app_from_env().state.auth.secret_key == "a-resolved-value"

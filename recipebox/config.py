@@ -76,6 +76,23 @@ def env_bool(name: str, default: bool = False) -> bool:
     raise ConfigError(f"{name} must be true or false, not {raw!r}.")
 
 
+def check_key_vault_references() -> None:
+    """Refuse to start if Azure couldn't resolve a Key Vault reference.
+
+    When App Service can't read a referenced secret (missing secret, no access yet), it passes
+    the reference text itself, e.g. "@Microsoft.KeyVault(VaultName=...;SecretName=...)", as the
+    value. That text is public (it's in the Bicep template), so running with it would mean a
+    guessable session key or API token. Stopping is safer.
+    """
+    bad = sorted(k for k, v in os.environ.items()
+                 if k.startswith("RECIPEBOX_") and v.strip().startswith("@Microsoft.KeyVault("))
+    if bad:
+        raise ConfigError(
+            f"Azure couldn't read {', '.join(bad)} from Key Vault, so the setting still holds the "
+            "reference text. Check that each secret exists and that the app's managed identity has "
+            "the Key Vault Secrets User role, then restart the app.")
+
+
 def min_password_length() -> int:
     return env_int("RECIPEBOX_MIN_PASSWORD_LENGTH", 12, minimum=1)
 

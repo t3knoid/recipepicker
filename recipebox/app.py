@@ -22,7 +22,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import __version__
 from .auth import LOCAL_HOSTS, AuthConfig, EntraError, EntraLogin, LoginThrottle, safe_next
-from .config import env_bool, env_int, load_env_file
+from .config import check_key_vault_references, env_bool, env_int, load_env_file
 from .models import RecipeIn, Source
 from .publish import PublishError, make_publisher
 from .render import STATIC, SiteConfig, make_env
@@ -490,6 +490,7 @@ def _err(e: Exception) -> str:
 
 def app_from_env() -> FastAPI:  # for `uvicorn recipebox.app:app_from_env --factory`
     load_env_file()  # again here: `serve --reload` runs the app in a fresh process
+    check_key_vault_references()
     app = create_app(Path(os.environ.get("RECIPEBOX_RECIPES") or "recipes"))
     pub = app.state.publisher
     if hasattr(pub, "sync") and getattr(pub, "synced", None) is not None:
