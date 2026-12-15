@@ -1,9 +1,6 @@
 # Recipe Box
 
-A recipe site with no database. Each recipe is one YAML file in `recipes/`. An admin adds and
-edits recipes in a FastAPI app with a rich-text editor, and a build step turns the files into a
-fast static site, with a read-only JSON API, hosted for free on **GitHub Pages** or
-**Cloudflare Pages**.
+A recipe site with no database. Each recipe is one YAML file in `recipes/`. An admin adds and edits recipes in a FastAPI app with a rich-text editor, and a build step turns the files into a fast static site, with a read-only JSON API, hosted for free on **GitHub Pages** or **Cloudflare Pages**.
 
 Live example: [recipepicker.refol.us](https://recipepicker.refol.us)
 
@@ -13,10 +10,7 @@ recipes/*.yaml ──► python -m recipebox serve   editor + admin login + full
              └───► python -m recipebox build   static HTML + JSON API ──► GitHub Pages
 ```
 
-The site is split in two: a **static public site** that visitors read, and an **editor** that
-only the admin uses. Git connects them: Publish commits recipes to the repository, and GitHub
-Actions rebuilds the public site. [architecture.md](docs/architecture.md) explains how this
-works and why.
+The site is split in two: a **static public site** that visitors read, and an **editor** that only the admin uses. Git connects them: Publish commits recipes to the repository, and GitHub Actions rebuilds the public site. [architecture.md](docs/architecture.md) explains how this works and why.
 
 ## Features
 

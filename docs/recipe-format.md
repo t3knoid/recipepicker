@@ -1,7 +1,6 @@
 # Recipe file format
 
-Each recipe is one YAML file in `recipes/`, named after its slug, for example
-`recipes/chicken-adobo.yaml`:
+Each recipe is one YAML file in `recipes/`, named after its slug, for example `recipes/chicken-adobo.yaml`:
 
 ```yaml
 title: Chicken Adobo
@@ -30,13 +29,11 @@ created: '2026-12-13T12:40:17+00:00'
 updated: '2026-12-13T12:40:17+00:00'
 ```
 
-You can edit the files by hand as well. The app picks up changes immediately. Files are written
-with Unix (LF) line endings.
+You can edit the files by hand as well. The app picks up changes immediately. Files are written with Unix (LF) line endings.
 
 ## Scaling
 
-Each ingredient line can start with a quantity: `2`, `1.5`, `1/2`, `1 1/2`, `½`, `1½` or
-`2-3`. That number scales. The rest of the line stays as written.
+Each ingredient line can start with a quantity: `2`, `1.5`, `1/2`, `1 1/2`, `½`, `1½` or `2-3`. That number scales. The rest of the line stays as written.
 * A recipe with `servings` gets a −/+ servings control.
 * A recipe without it gets ½× / 1× / 2× / 3× buttons.
 * The scaled amount is kept in the URL (`?servings=6`), so you can share it.

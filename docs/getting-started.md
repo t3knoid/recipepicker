@@ -1,17 +1,12 @@
 # Getting started
 
-You can use this code for your own recipe site. It costs nothing to run: you edit recipes on
-your own computer, and GitHub Pages hosts the finished site. You need a free GitHub account and
-Python 3.10 or later.
+You can use this code for your own recipe site. It costs nothing to run: you edit recipes on your own computer, and GitHub Pages hosts the finished site. You need a free GitHub account and Python 3.10 or later.
 
-This page gets the editor running on your computer. To put the site online, continue with
-[deploy.md](deploy.md).
+This page gets the editor running on your computer. To put the site online, continue with [deploy.md](deploy.md).
 
 ## 1. Make your own copy
 
-On GitHub, click **Fork** at the top of this repository. This creates a copy under your account,
-for example `github.com/<you>/recipepicker`. A fork lets you pull in improvements later (see
-[Get updates](#get-updates)). Then clone your copy:
+On GitHub, click **Fork** at the top of this repository. This creates a copy under your account, for example `github.com/<you>/recipepicker`. A fork lets you pull in improvements later (see [Get updates](#get-updates)). Then clone your copy:
 
 ```bash
 git clone https://github.com/<you>/recipepicker.git
@@ -22,8 +17,7 @@ The code is MIT-licensed. Keep the `LICENSE` file in your copy.
 
 ## 2. Remove the existing recipes
 
-The YAML files in `recipes/` are the original owner's recipes. Delete them so you start with an
-empty box:
+The YAML files in `recipes/` are the original owner's recipes. Delete them so you start with an empty box:
 
 ```bash
 git rm -q recipes/*.yaml
@@ -54,9 +48,7 @@ cp .env.example .env               # Windows: copy .env.example .env
 python -m recipebox hash-password --save
 ```
 
-It asks for your admin password, then writes the password's hash, plus a new secret key and API
-token if you don't have them yet, into `.env`. Running it again later changes only the password.
-Your existing secret key and API token stay as they are.
+It asks for your admin password, then writes the password's hash, plus a new secret key and API token if you don't have them yet, into `.env`. Running it again later changes only the password. Your existing secret key and API token stay as they are.
 
 | Setting | What it's for |
 |---|---|
@@ -70,10 +62,7 @@ To create a secret key or API token yourself, for example to replace one, run:
 python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-This prints a random 43-character value. Paste it into `.env` in single quotes, then restart
-`serve`. Use a different value for the secret key and the API token, so that if one leaks, the
-other stays safe. Replacing the secret key logs you out. Replacing the API token makes the old
-token stop working.
+This prints a random 43-character value. Paste it into `.env` in single quotes, then restart `serve`. Use a different value for the secret key and the API token, so that if one leaks, the other stays safe. Replacing the secret key logs you out. Replacing the API token makes the old token stop working.
 
 **Also worth setting:**
 
@@ -96,14 +85,9 @@ RECIPEBOX_ADMIN_USER=mia
 
 Keep the single quotes around values that contain `$`. Restart `serve` after you change `.env`.
 
-To sign in with a Microsoft work account, see
-[Signing in with Microsoft Entra ID](authentication.md#signing-in-with-microsoft-entra-id).
-Every other setting is described in [`.env.example`](../.env.example) and in
-[configuration.md](configuration.md).
+To sign in with a Microsoft work account, see [Signing in with Microsoft Entra ID](authentication.md#signing-in-with-microsoft-entra-id). Every other setting is described in [`.env.example`](../.env.example) and in [configuration.md](configuration.md).
 
-Leave `RECIPEBOX_BASE_URL` out of your local `.env`. The publish workflow sets it for the
-public site. If it starts with `https://`, the editor's login cookie becomes HTTPS-only, and
-your browser may refuse it on `http://127.0.0.1`.
+Leave `RECIPEBOX_BASE_URL` out of your local `.env`. The publish workflow sets it for the public site. If it starts with `https://`, the editor's login cookie becomes HTTPS-only, and your browser may refuse it on `http://127.0.0.1`.
 
 ## 5. Add recipes
 
@@ -111,13 +95,9 @@ your browser may refuse it on `http://127.0.0.1`.
 python -m recipebox serve
 ```
 
-Open <http://127.0.0.1:8000>, click **Admin login** at the bottom of the page, then
-**+ New recipe**. Each recipe you save becomes a file such as `recipes/chicken-adobo.yaml`. A new
-recipe is a **draft**: only you can see it until you publish it. You can also write these files
-by hand (see [recipe-format.md](recipe-format.md)).
+Open <http://127.0.0.1:8000>, click **Admin login** at the bottom of the page, then **+ New recipe**. Each recipe you save becomes a file such as `recipes/chicken-adobo.yaml`. A new recipe is a **draft**: only you can see it until you publish it. You can also write these files by hand (see [recipe-format.md](recipe-format.md)).
 
-How the editor, drafts and Publish work: [editing.md](editing.md).
-Putting the site online: [deploy.md](deploy.md).
+How the editor, drafts and Publish work: [editing.md](editing.md). Putting the site online: [deploy.md](deploy.md).
 
 ## Quick start (for developers)
 
@@ -142,6 +122,4 @@ python -m pytest -q
 
 ## Get updates
 
-When this repository gets fixes or features, open your fork on GitHub and click **Sync fork**.
-Then run `git pull` on your computer. Your recipes are in their own files, so updates don't touch
-them.
+When this repository gets fixes or features, open your fork on GitHub and click **Sync fork**. Then run `git pull` on your computer. Your recipes are in their own files, so updates don't touch them.
