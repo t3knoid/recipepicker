@@ -3,40 +3,59 @@
 Recipe Box splits into two halves that run in different places:
 
 * **The static half** is what visitors read. These are plain HTML, CSS, JavaScript and JSON files, built ahead of time and served by a static host (GitHub Pages or Cloudflare Pages).
-* **The active half** is what the admin uses to change recipes: the login, the editor and the Publish button. It's a Python (FastAPI) app that runs on your own computer or on a small server such as Azure App Service.
+* **The active half** is what the admin uses to change recipes: the login, the editor and the Publish button. It's a Python (FastAPI) app hosted on Azure App Service, so the admin can edit from any browser. It can also run on your own computer (see [getting-started.md](getting-started.md)).
 
 The two halves never talk to each other directly. They meet in the **Git repository**, which is the only place recipes are stored for good.
 
 ## The big picture
 
+```mermaid
+flowchart TB
+    admin([admin])
+
+    subgraph azure["ACTIVE HALF (write): Microsoft Azure, resource group rg-#lt;name#gt;"]
+        direction TB
+        editor["<b>Editor app</b> on App Service F1<br/>#lt;name#gt;.azurewebsites.net<br/>login, editor, preview, drafts, Publish"]
+        kv[("<b>Key Vault</b><br/>password hash, session key,<br/>API token, GitHub token")]
+        disk[("<b>/home/data/recipes</b><br/>working copy, drafts as YAML")]
+        kv -. "read with the app's<br/>managed identity" .-> editor
+        editor -- "1. Save (draft)" --> disk
+    end
+
+    subgraph github["GitHub"]
+        direction TB
+        repo["<b>Repository</b><br/>recipes/*.yaml: the only permanent copy<br/>recipebox/: the code for both halves"]
+        pagesWf["<b>pages.yml</b><br/>test, then python -m recipebox build"]
+        azureWf["<b>azure-editor.yml</b><br/>test, then deploy the editor code"]
+        repo -- "3. push to main<br/>(recipes changed)" --> pagesWf
+        repo -- "push to main<br/>(code changed)" --> azureWf
+    end
+
+    subgraph static["STATIC HALF (read)"]
+        site["<b>GitHub Pages / Cloudflare Pages</b><br/>recipepicker.refol.us<br/>HTML pages, search, scaler,<br/>read-only JSON API"]
+    end
+
+    visitors([visitors])
+
+    admin -- "HTTPS: password<br/>or Entra ID" --> editor
+    disk -- "2. Publish = one commit<br/>through the GitHub API" --> repo
+    repo -. "Sync from GitHub<br/>(on start, or on request)" .-> disk
+    azureWf -. "deploy code<br/>(OpenID Connect, no password)" .-> editor
+    pagesWf -- "4. deploy" --> site
+    site -- "browse" --- visitors
+    site -. "Admin login link" .-> editor
 ```
-                         ┌─────────────────────── Git repository (GitHub) ───────────────────────┐
-                         │  recipes/*.yaml   ← the only permanent copy of every recipe            │
-                         │  recipebox/       ← the code, shared by both halves                    │
-                         └──────────▲──────────────────────────────────────────────┬──────────────┘
-                                    │ 2. Publish = commit                          │ 3. push to main
-                                    │    (git push, or the GitHub API)             ▼
- ACTIVE HALF (write)                │                         GitHub Actions: test → build
- ──────────────────                 │                         python -m recipebox build
- admin ──► editor app  ─────────────┘                                              │
-           FastAPI: login, editor, preview, drafts, Publish                        │ 4. deploy
-           runs on: your computer (serve)                                          ▼
-                 or Azure App Service F1 (*.azurewebsites.net)       STATIC HALF (read)
-           1. Save = YAML file on the editor's own disk (draft)      ─────────────────
-                                                                     GitHub Pages / Cloudflare Pages
-                                         "Admin login" link ◄─────── recipepicker.refol.us
-                                         (only to the hosted editor) HTML pages, search, scaler,
-                                                                     read-only JSON API
-                                                                            ▲
-                                                                     visitors
-```
+
+The Azure resources (App Service plan, web app, Key Vault, role assignments) are declared in [`infra/main.bicep`](../infra/main.bicep). You deploy them by hand with the Azure CLI ([deploy.md](deploy.md#editor-on-azure-app-service)) or with Ansible ([ansible.md](ansible.md)). GitHub Actions deploys the editor's code.
 
 The numbers show what happens when the admin adds a recipe:
 
-1. **Save.** The editor writes a YAML file on its own disk. A new recipe is a draft, which only the logged-in admin can see.
-2. **Publish.** The editor marks the selected drafts as published and commits those files to the repository. On your computer it uses `git commit` and `git push` with your own sign-in. On Azure it makes the same commit through the GitHub REST API with a token.
+1. **Save.** The editor writes a YAML file to its working copy in `/home/data/recipes`, which survives restarts. A new recipe is a draft, which only the logged-in admin can see.
+2. **Publish.** The editor marks the selected drafts as published and commits those files to the repository in one commit through the GitHub REST API, using a fine-grained token kept in Key Vault. An editor on your own computer makes the same commit with `git commit` and `git push` instead.
 3. **Build.** The push to `main` starts the Pages workflow. It runs the tests, then `python -m recipebox build`, which renders every published recipe to static files.
 4. **Deploy.** The workflow uploads those files to GitHub Pages. About a minute after Publish, visitors see the change.
+
+Recipes changed on GitHub by other means, such as a push from your computer, reach the editor through **Sync from GitHub**. It runs on every start and when you click the button.
 
 ## The static half (what visitors use)
 
