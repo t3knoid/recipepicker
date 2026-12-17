@@ -217,7 +217,7 @@ Each part also has a **Command line** block, with the `az` or `gh` commands for 
 Keep a note open as you go. You'll copy six IDs into it, all GUIDs like `00000000-0000-0000-0000-000000000000`, and paste them in parts E and G:
 
 | ID | Copied in | Used in |
-|---|---|---|
+| --- | --- | --- |
 | Tenant ID | A | G, as `AZURE_TENANT_ID` |
 | Subscription ID | A | G, as `AZURE_SUBSCRIPTION_ID` |
 | Your object ID | A | E, as **Admin Principal Id**; G, as `AZURE_ADMIN_OBJECT_ID` |
@@ -238,7 +238,7 @@ The portal changes its labels from time to time. If a button has moved, look for
 #### A. Find your IDs
 
 | Note it as | Where |
-|---|---|
+| --- | --- |
 | Tenant ID | **Microsoft Entra ID → Overview → Tenant ID** |
 | Subscription ID | **Subscriptions →** your subscription **→ Subscription ID** |
 | Your object ID | **Microsoft Entra ID → Users →** your account **→ Object ID** |
@@ -274,7 +274,7 @@ az group create --name $RG --location eastus
 Do this twice: first for the code deploy, then for the infrastructure deploy.
 
 | | Code deploy | Infrastructure deploy |
-|---|---|---|
+| --- | --- | --- |
 | Name | `recipebox-deploy` | `recipebox-infra` |
 | GitHub environment | `azure-editor` | `azure-infra` |
 | Credential name | `github-azure-editor` | `github-azure-infra` |
@@ -387,7 +387,7 @@ The portal deploys ARM templates in JSON, not Bicep, so compile `main.bicep` fir
 3. Choose your subscription and the resource group from part B. Fill in the parameters from `.env.azure` and your note:
 
    | Parameter | Value |
-   |---|---|
+   | --- | --- |
    | **App Name** | `AZURE_WEBAPP_NAME` |
    | **Github Repo** | `RECIPEBOX_GITHUB_REPO` (`owner/name`) |
    | **Site Title** | `RECIPEBOX_TITLE` |
@@ -459,7 +459,7 @@ gh api repos/$REPO/environments --jq '.environments[].name'
 Open **Settings → Secrets and variables → Actions → Variables** and click **New repository variable** for each of these. Add no secrets.
 
 | Name | Value |
-|---|---|
+| --- | --- |
 | `AZURE_WEBAPP_NAME` | The app name |
 | `AZURE_RESOURCE_GROUP` | `rg-<app name>` |
 | `AZURE_TENANT_ID` | Tenant ID from part A |
