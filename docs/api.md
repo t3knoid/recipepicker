@@ -5,7 +5,7 @@ Recipe Box has two APIs with the same read paths: a full API served by the edito
 ## Live API (the editor app)
 
 | Method | Path | Notes |
-|---|---|---|
+| --- | --- | --- |
 | GET | `/api/v1/recipes?q=&tag=&limit=&offset=` | list / filter / search |
 | GET | `/api/v1/recipes/{slug}?servings=6` or `?scale=2` | scaled ingredients + `ingredients_parsed` (numeric quantities) |
 | POST | `/api/v1/recipes` | create (JSON body = recipe) |

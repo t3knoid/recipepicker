@@ -43,7 +43,7 @@ To run your own copy of the site, start with [Getting started](docs/getting-star
 ## Documentation
 
 | Document | Contents |
-| --- |--- |
+| --- | --- |
 | [Getting started](docs/getting-started.md) | Fork, install, configure and run the editor on your computer |
 | [Architecture](docs/architecture.md) | How the static site and the editor are split and hosted, and why |
 | [Deployment](docs/deploy.md) | Public site on GitHub Pages or Cloudflare Pages; the editor on Azure App Service; GitHub variables |

@@ -27,8 +27,10 @@ flowchart TB
         repo["<b>Repository</b><br/>recipes/*.yaml: the only permanent copy<br/>recipebox/: the code for both halves"]
         pagesWf["<b>pages.yml</b><br/>test, then python -m recipebox build"]
         azureWf["<b>azure-editor.yml</b><br/>test, then deploy the editor code"]
+        infraWf["<b>azure-infra.yml</b><br/>deploy infra/main.bicep"]
         repo -- "3. push to main<br/>(recipes changed)" --> pagesWf
         repo -- "push to main<br/>(code changed)" --> azureWf
+        repo -- "push to main<br/>(infra changed)" --> infraWf
     end
 
     subgraph static["STATIC HALF (read)"]
@@ -41,12 +43,13 @@ flowchart TB
     disk -- "2. Publish = one commit<br/>through the GitHub API" --> repo
     repo -. "Sync from GitHub<br/>(on start, or on request)" .-> disk
     azureWf -. "deploy code<br/>(OpenID Connect, no password)" .-> editor
+    infraWf -. "deploy resources<br/>(OpenID Connect, no password)" .-> azure
     pagesWf -- "4. deploy" --> site
     site -- "browse" --- visitors
     site -. "Admin login link" .-> editor
 ```
 
-The Azure resources (App Service plan, web app, Key Vault, role assignments) are declared in [`infra/main.bicep`](../infra/main.bicep). You deploy them by hand with the Azure CLI ([deploy.md](deploy.md#editor-on-azure-app-service)) or with Ansible ([ansible.md](ansible.md)). GitHub Actions deploys the editor's code.
+The Azure resources (App Service plan, web app, Key Vault, role assignments) are declared in [`infra/main.bicep`](../infra/main.bicep). A script, [`infra/prime.sh`](../infra/prime.sh) or its PowerShell version [`infra/prime.ps1`](../infra/prime.ps1), sets them up once with your own Azure rights, and puts the secrets straight into Key Vault ([deploy.md](deploy.md#3-prime-azure-and-github)). The Ansible role can do the same ([ansible.md](ansible.md)). After that, GitHub Actions deploys both: `azure-infra.yml` when `infra/` changes, and `azure-editor.yml` when the code changes. Neither workflow handles a secret.
 
 The numbers show what happens when the admin adds a recipe:
 
@@ -62,7 +65,7 @@ Recipes changed on GitHub by other means, such as a push from your computer, rea
 `python -m recipebox build` produces a folder of files:
 
 | Output | Purpose |
-|---|---|
+| --- | --- |
 | `index.html`, `recipes/<slug>/index.html`, `tags/<tag>/index.html`, A–Z index | The pages. Same Jinja2 templates as the editor app, so both look identical. |
 | `static/app.js` | Search and the servings scaler, run in the visitor's browser. |
 | `api/v1/*.json` | A read-only JSON API with the same paths as the live API. |
@@ -85,7 +88,7 @@ Everything a visitor can do works without a server: browsing, tags, search and s
 It stores nothing permanently. The recipes folder it works on is a **working copy**, and its publish backend depends on where it runs:
 
 | Where the editor runs | Working copy | Publish does | Picks up changes made elsewhere |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Your computer | `recipes/` in your git clone | `git commit` + `git push` (`publish.py`) | `git pull` |
 | Azure App Service | `/home/data/recipes`, no git clone | One commit through the GitHub API (`github_publish.py`) | Automatically on every start, or **Sync from GitHub** |
 
@@ -128,7 +131,7 @@ The cost is that changes take about a minute to appear (the build), and Git isn'
 GitHub Pages and Cloudflare Pages can't run the Python editor: they serve files, nothing else. The editor therefore needs its own host. These options were considered:
 
 | Option | Verdict |
-|---|---|
+| --- | --- |
 | Editor on your own computer only | Free and simple, and still supported. But you can only edit at that computer. |
 | Everything (public site + editor) on one Azure App Service F1 app | Rejected. F1 can't use a custom domain, sleeps after about 20 idle minutes (slow first visit), and has a 60 CPU-minute daily quota that visitors would use up. |
 | Everything on Azure App Service Basic (B1) | Works, but costs about US$13 a month for what is mostly a static site. |
@@ -157,7 +160,7 @@ The same package produces both halves:
 ## Security model
 
 | Concern | How it's handled |
-|---|---|
+| --- | --- |
 | Who can change recipes | Only a logged-in admin (password and/or Entra ID with an allow-list or app role), or a REST client with `RECIPEBOX_API_TOKEN`. |
 | Password guessing | scrypt-hashed password, and a lockout per client address after repeated failures. Behind a proxy, the address comes from the right-most `X-Forwarded-For` entry (`RECIPEBOX_PROXY_HOPS`). |
 | Session theft | Signed, `HttpOnly`, `SameSite=Lax` cookie; HTTPS-only when the editor's URL is `https://`. `SameSite=Lax` also blocks cross-site form posts. |
@@ -165,7 +168,7 @@ The same package produces both halves:
 | Script injection through recipe HTML | The editor's HTML is cleaned with `nh3` on save. |
 | Draft leaks | Drafts are filtered out of the public pages, API, search and the static build. |
 | GitHub access from Azure | A fine-grained token for one repository, with *Contents: Read and write* only. |
-| Azure deploys | GitHub Actions signs in with OpenID Connect; no Azure password is stored. The role covers one web app. |
+| Azure deploys | GitHub Actions signs in with OpenID Connect; no Azure password is stored. The code deploy identity may change only the web app. The infrastructure identity may change only the resource group, and may grant only the three roles `main.bicep` uses. Each identity is trusted only for runs in its own GitHub environment. |
 | Secrets | Kept in the editor's `.env` (git-ignored) or, on Azure, in Key Vault, read by the app through its managed identity. Never in the repository, and never on the static host. |
 
 ## Limitations
@@ -194,8 +197,9 @@ recipebox/
   templates/         Jinja2 (shared by live + static)
   static/            css, app.js (scaler + search), editor.js, vendor/quill (BSD-3)
 recipes/             the recipes (*.yaml)
-infra/               main.bicep: the Azure resources for the hosted editor (plan, app, Key Vault)
+infra/               main.bicep: the Azure resources for the hosted editor (plan, app, Key Vault);
+                     prime.sh / prime.ps1: one-time setup of Azure and GitHub (Bash / PowerShell)
 tests/               pytest suite + fixtures
 docs/                documentation
-.github/workflows/   pages.yml (public site), azure-editor.yml (optional Azure editor)
+.github/workflows/   pages.yml (public site), azure-editor.yml and azure-infra.yml (optional Azure editor)
 ```

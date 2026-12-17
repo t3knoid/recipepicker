@@ -51,7 +51,7 @@ python -m recipebox hash-password --save
 It asks for your admin password, then writes the password's hash, plus a new secret key and API token if you don't have them yet, into `.env`. Running it again later changes only the password. Your existing secret key and API token stay as they are.
 
 | Setting | What it's for |
-|---|---|
+| --- | --- |
 | `RECIPEBOX_ADMIN_PASSWORD_HASH` | Your admin password (at least 12 characters), stored as a hash rather than the password itself. Without it, the only login is `admin` / `admin`, and only on this computer. |
 | `RECIPEBOX_SECRET_KEY` | Signs your login cookie. Without it, a new random key is made each time the server starts, so every restart logs you out. |
 | `RECIPEBOX_API_TOKEN` | Protects the REST API's write endpoints. Without it, anything that can reach the server can add, change or delete recipes through the API, without logging in. Programs that use the API send it as `Authorization: Bearer <token>`. |
@@ -67,7 +67,7 @@ This prints a random 43-character value. Paste it into `.env` in single quotes, 
 **Also worth setting:**
 
 | Setting | Example | Why |
-|---|---|---|
+| --- | --- | --- |
 | `RECIPEBOX_TITLE` | `Mia's Kitchen` | Your site's name, instead of "Recipe Picker". This sets it in the editor; set it on GitHub too for the published site (see [deploy.md](deploy.md#github-secrets-and-variables)). |
 | `RECIPEBOX_ADMIN_USER` | `mia` | Your login name, instead of `admin`. |
 | `RECIPEBOX_MIN_PASSWORD_LENGTH` | `16` | Require longer passwords. Set it before you run `hash-password`. |

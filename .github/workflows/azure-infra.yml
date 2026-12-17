@@ -1,0 +1,90 @@
+# Deploys the editor's Azure resources (infra/main.bicep): App Service plan, web app, Key Vault
+# and role assignments. Code is deployed by azure-editor.yml.
+# Optional: it does nothing until the repository variable AZURE_DEPLOY_INFRA is "true".
+# Setup: run infra/prime.sh once (docs/deploy.md, "Editor on Azure App Service").
+#
+# No secrets: it signs in to Azure with OpenID Connect as the recipebox-infra identity, and
+# passes no secret to main.bicep, which leaves the ones in Key Vault unchanged. Change secrets
+# with infra/prime.sh or az keyvault secret set.
+name: Deploy editor infrastructure to Azure
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "infra/**"
+      - ".github/workflows/azure-infra.yml"
+  workflow_dispatch:
+    inputs:
+      preview_only:
+        description: Only preview the changes (what-if)
+        type: boolean
+        default: false
+
+permissions:
+  id-token: write   # sign in to Azure with OIDC: no stored Azure password
+  contents: read
+
+concurrency:
+  group: azure-infra
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: vars.AZURE_DEPLOY_INFRA == 'true' && vars.AZURE_WEBAPP_NAME != '' && vars.AZURE_INFRA_CLIENT_ID != ''
+    runs-on: ubuntu-latest
+    # The federated credential trusts only runs in this environment. Add required reviewers
+    # under Settings → Environments → azure-infra to approve each deploy.
+    environment:
+      name: azure-infra
+      url: https://${{ vars.AZURE_WEBAPP_NAME }}.azurewebsites.net
+    steps:
+      - uses: actions/checkout@v7
+
+      # main.bicepparam reads these. Only non-empty values are exported, so an unset variable
+      # falls back to the default in main.bicepparam instead of becoming an empty string.
+      - name: Set the Bicep parameters
+        env:
+          AZURE_WEBAPP_NAME: ${{ vars.AZURE_WEBAPP_NAME }}
+          RECIPEBOX_GITHUB_REPO: ${{ github.repository }}
+          RECIPEBOX_TITLE: ${{ vars.RECIPEBOX_TITLE }}
+          AZURE_APP_SERVICE_SKU: ${{ vars.AZURE_APP_SERVICE_SKU }}
+          RECIPEBOX_PASSWORD_LOGIN: ${{ vars.RECIPEBOX_PASSWORD_LOGIN }}
+          AZURE_ADMIN_OBJECT_ID: ${{ vars.AZURE_ADMIN_OBJECT_ID }}
+          AZURE_DEPLOY_OBJECT_ID: ${{ vars.AZURE_DEPLOY_OBJECT_ID }}
+          RECIPEBOX_ENTRA_TENANT_ID: ${{ vars.RECIPEBOX_ENTRA_TENANT_ID }}
+          RECIPEBOX_ENTRA_CLIENT_ID: ${{ vars.RECIPEBOX_ENTRA_CLIENT_ID }}
+          RECIPEBOX_ENTRA_ADMINS: ${{ vars.RECIPEBOX_ENTRA_ADMINS }}
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+        run: |
+          for name in AZURE_WEBAPP_NAME RECIPEBOX_GITHUB_REPO RECIPEBOX_TITLE AZURE_APP_SERVICE_SKU \
+                      RECIPEBOX_PASSWORD_LOGIN AZURE_ADMIN_OBJECT_ID AZURE_DEPLOY_OBJECT_ID \
+                      RECIPEBOX_ENTRA_TENANT_ID RECIPEBOX_ENTRA_CLIENT_ID RECIPEBOX_ENTRA_ADMINS; do
+            if [ -n "${!name}" ]; then echo "$name=${!name}" >> "$GITHUB_ENV"; fi
+          done
+          echo "RESOURCE_GROUP=${RESOURCE_GROUP:-rg-$AZURE_WEBAPP_NAME}" >> "$GITHUB_ENV"
+
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_INFRA_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # ResourceIdOnly lists what changes without property values, so settings such as the
+      # Entra ID admin list stay out of the log, which is public in a public repository.
+      - name: Preview the changes
+        run: >
+          az deployment group what-if
+          --resource-group "$RESOURCE_GROUP"
+          --name main
+          --parameters infra/main.bicepparam
+          --result-format ResourceIdOnly
+
+      - name: Deploy
+        if: ${{ !inputs.preview_only }}
+        run: >
+          az deployment group create
+          --resource-group "$RESOURCE_GROUP"
+          --name main
+          --parameters infra/main.bicepparam
+          -o none

@@ -21,7 +21,7 @@ How `.env` is read:
 ## Settings by topic
 
 | Topic | Settings | Details |
-|---|---|---|
+| --- | --- | --- |
 | Site | `RECIPEBOX_TITLE`, `RECIPEBOX_RECIPES`, `RECIPEBOX_BASE_URL`, `RECIPEBOX_BASE_PATH`, `RECIPEBOX_READONLY` | [`.env.example`](../.env.example) |
 | Admin login | `RECIPEBOX_SECRET_KEY`, `RECIPEBOX_ADMIN_USER`, `RECIPEBOX_ADMIN_PASSWORD_HASH`, `RECIPEBOX_MIN_PASSWORD_LENGTH`, `RECIPEBOX_SESSION_HOURS`, `RECIPEBOX_LOGIN_MAX_ATTEMPTS`, `RECIPEBOX_LOGIN_LOCKOUT_MINUTES`, `RECIPEBOX_SECURE_COOKIE`, `RECIPEBOX_ALLOW_DEFAULT_LOGIN`, `RECIPEBOX_PROXY_HOPS` | [authentication.md](authentication.md) |
 | Microsoft Entra ID | `RECIPEBOX_ENTRA_*` | [authentication.md](authentication.md#signing-in-with-microsoft-entra-id) |

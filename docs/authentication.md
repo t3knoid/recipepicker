@@ -15,7 +15,7 @@ python -m recipebox hash-password --save
 Set these in `.env` (see [configuration.md](configuration.md)):
 
 | Variable | Default | Purpose |
-|---|---|---|
+| --- | --- | --- |
 | `RECIPEBOX_SECRET_KEY` | random per run | Signs the session cookie. Use a long random value and keep it the same; if it's unset, every restart logs you out. `hash-password --save` creates one. |
 | `RECIPEBOX_ADMIN_PASSWORD_HASH` | none | Turns on password login. Create it with `python -m recipebox hash-password --save`. |
 | `RECIPEBOX_ADMIN_USER` | `admin` | Username for password login. |
@@ -41,7 +41,7 @@ Only the password hash is stored, never the password.
 5. Set these variables and restart `serve`:
 
 | Variable | Value |
-|---|---|
+| --- | --- |
 | `RECIPEBOX_ENTRA_TENANT_ID` | **Directory (tenant) ID** from the app's Overview page |
 | `RECIPEBOX_ENTRA_CLIENT_ID` | **Application (client) ID** |
 | `RECIPEBOX_ENTRA_CLIENT_SECRET` | The secret value from step 3 |

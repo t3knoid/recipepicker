@@ -1,6 +1,6 @@
 # Deploying the editor with Ansible
 
-The `recipepicker_editor` role in the Ansible repository automates steps 3 to 5 of [Editor on Azure App Service](deploy.md#editor-on-azure-app-service). It deploys the same [`infra/main.bicep`](../infra/main.bicep) and creates the same resources. The difference is where the values come from: role variables and an Ansible Vault file replace `.env.azure` and the environment variables that [`infra/main.bicepparam`](../infra/main.bicepparam) reads.
+The `recipepicker_editor` role in the Ansible repository is the Ansible version of [priming](deploy.md#3-prime-azure-and-github) (`infra/prime.sh`) in [Editor on Azure App Service](deploy.md#editor-on-azure-app-service). It deploys the same [`infra/main.bicep`](../infra/main.bicep) and creates the same resources. The difference is where the values come from: role variables and an Ansible Vault file replace `.env.azure` and the environment variables that [`infra/main.bicepparam`](../infra/main.bicepparam) reads.
 
 | | Location in the Ansible repository |
 | --- | --- |
@@ -10,7 +10,16 @@ The `recipepicker_editor` role in the Ansible repository automates steps 3 to 5 
 | Secrets | `roles/recipepicker_editor/defaults/main/vault.yml` (Ansible Vault) |
 | Derived values | `roles/recipepicker_editor/vars/main.yml` |
 
-Like the manual steps, the role deploys only the Azure resources. The **Deploy editor to Azure** workflow in this repository still deploys the code.
+Like the script, the role deploys only the Azure resources. The **Deploy editor to Azure** workflow in this repository still deploys the code.
+
+> **The role doesn't yet match [What priming creates](deploy.md#what-priming-creates).** It creates the code deploy identity `recipebox-deploy`, but not the infrastructure identity `recipebox-infra`, its role assignments, the `azure-infra` environment or the variables `AZURE_INFRA_CLIENT_ID`, `AZURE_DEPLOY_INFRA`, `AZURE_RESOURCE_GROUP`, `AZURE_DEPLOY_OBJECT_ID` and `AZURE_ADMIN_OBJECT_ID`. Until it does, the **Deploy editor infrastructure to Azure** workflow does nothing after an Ansible-only setup. Run `infra/prime.sh` once as well, or keep deploying infrastructure with the playbook.
+
+> **Two app registrations.**
+>
+> * **`recipebox-deploy`, the deploy identity:** the GitHub Actions workflow uses it to sign in to Azure and deploy the code. The role creates it for you (`recipepicker_editor_manage_deploy_identity`, on by default).
+> * **The Entra ID sign-in app:** people use it to log in to the editor with a Microsoft account. Turn on `recipepicker_editor_manage_entra_app` and the role creates it, with its redirect URI, the `Recipes.Admin` app role and a client secret. The secret is kept only in Key Vault and renewed before it expires (see [Managed sign-in app](#managed-sign-in-app)). Or register the app yourself as in [Signing in with Microsoft Entra ID](authentication.md#signing-in-with-microsoft-entra-id), give the role its client ID, and put its secret in `vault.yml`.
+>
+> Entra ID sign-in is optional. Password login alone needs no app registration of its own.
 
 ## What the role does
 
@@ -22,14 +31,16 @@ The playbook runs on the control node (`hosts: localhost`) without root. Every s
 | 2. Check tools | Requires a Linux Azure CLI. The Windows `az` under `/mnt/` can't read Linux paths, so it's refused. Runs `az bicep install` if Bicep is missing. | Prerequisites |
 | 3. Sign in | `az login --service-principal` as the Ansible management service principal, then `az account set` to the configured subscription. | `az login` |
 | 4. Get the template | Shallow-clones this repository at `recipepicker_editor_infra_version` into a temporary folder, or uses a local folder you name. | Your checkout |
-| 5. Resource group | Creates `rg-<app name>` if it doesn't exist. | Step 4, `az group create` |
-| 6. Deploy identity | Finds or creates the `recipebox-deploy` app registration, its service principal and the `github-azure-editor` federated credential. Corrects the credential's subject if the repository or environment changed. | Step 3 |
-| 7. Parameters | Writes every Bicep parameter, secrets included, to a `parameters.json` with mode `0600`, so no secret appears on a command line. | Step 4, `.env.azure` and `main.bicepparam` |
-| 8. Deploy | `az deployment group create --name recipepicker-editor` with `main.bicep` and that file. In check mode it runs `what-if` instead. | Step 4, `what-if` and `create` |
-| 9. Restart | `az webapp restart`, so the app reads any changed Key Vault secrets. | [Changing a secret](deploy.md#changing-a-secret) |
+| 5. Resource group | Creates `rg-<app name>` if it doesn't exist. | Priming: resource group |
+| 6. Deploy identity | Finds or creates the `recipebox-deploy` app registration, its service principal and the `github-azure-editor` federated credential. Corrects the credential's subject if the repository or environment changed. | Priming: code deploy identity |
+| 6a. Sign-in app | Only with `recipepicker_editor_manage_entra_app`. Finds or creates the sign-in app registration, adds the editor's redirect URI and the `Recipes.Admin` app role, and creates its service principal. Creates a client secret when one is needed (see [Managed sign-in app](#managed-sign-in-app)). | [Signing in with Microsoft Entra ID](authentication.md#signing-in-with-microsoft-entra-id) |
+| 7. Parameters | Writes every Bicep parameter, secrets included, to a `parameters.json` with mode `0600`, so no secret appears on a command line. | `.env.azure` and `main.bicepparam` |
+| 8. Deploy | `az deployment group create --name recipepicker-editor` with `main.bicep` and that file. In check mode it runs `what-if` instead. | Priming: Azure resources |
+| 9. Restart | `az webapp restart`, so the app reads any changed Key Vault secrets. Always runs after a new sign-in secret. | [Changing a secret](deploy.md#changing-a-secret) |
+| 9a. Old sign-in secrets | Only with `recipepicker_editor_manage_entra_app`. After a new secret, deletes the sign-in app's older credentials. Otherwise it deletes only expired ones. | — |
 | 10. Clean up | Deletes the temporary folder, even when a step failed. | — |
 | 11. Check | Polls `https://<app name>.azurewebsites.net/login/` until it answers 200. | Step 6 |
-| 12. Actions variables | Sets `AZURE_WEBAPP_NAME`, `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` and `RECIPEBOX_EDITOR_URL` with `gh`, or prints them for you to add. | Step 5 |
+| 12. Actions variables | Sets `AZURE_WEBAPP_NAME`, `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` and `RECIPEBOX_EDITOR_URL` with `gh`, or prints them for you to add. | Priming: GitHub variables |
 
 Steps 1 and 2 of deploy.md stay manual: you create the GitHub token and the secrets, then put them in the vault file (see [Secrets](#secrets-vaultyml)).
 
@@ -44,7 +55,7 @@ ansible-playbook -k playbooks/azure/deploy_recipepicker_editor.yml           # d
 
 The preview only runs `what-if` when the resource group exists. On a first run it reports that the group would be created and skips the rest of the preview.
 
-After the first deploy, run the **Deploy editor to Azure** workflow, then **Publish recipes**, as in [step 5](deploy.md#5-deploy-the-code-from-github-actions). Until the code has been deployed, the login check in step 11 fails. The role then reports this and doesn't treat it as an error.
+After the first deploy, run the **Deploy editor to Azure** workflow, then **Publish recipes**, as at the end of [priming](deploy.md#3-prime-azure-and-github). Until the code has been deployed, the login check in step 11 fails. The role then reports this and doesn't treat it as an error.
 
 ## Prerequisites
 
@@ -52,7 +63,7 @@ After the first deploy, run the **Deploy editor to Azure** workflow, then **Publ
 * The `global` role's Azure settings for the management service principal: `global_azure_sp_client_id`, `global_azure_sp_secret`, `global_azure_tenant` and `global_azure_subscription_id`.
 * Permissions for that service principal. These replace the "Owner of the subscription or resource group" requirement in deploy.md:
   * **Owner** on the subscription, or on a resource group you created, because `main.bicep` creates role assignments. If the group can't be created, the role prints the `az group create` and `az role assignment create` commands for setting it up by hand.
-  * Rights in Microsoft Entra ID to create app registrations, if `recipepicker_editor_manage_deploy_identity` is on.
+  * Rights in Microsoft Entra ID to create app registrations, if `recipepicker_editor_manage_deploy_identity` or `recipepicker_editor_manage_entra_app` is on. The service principal becomes the owner of each app it creates, so it can change them later. An app registered by hand under the same name can only be changed by the role if you add the service principal as an owner.
 * `gh` signed in with admin rights on the repository, only if `recipepicker_editor_set_github_variables` is on.
 
 The role signs the control node's Azure CLI in as the service principal. Afterwards, `az` commands you run by hand on that machine act as the service principal until you run `az login` again.
@@ -86,28 +97,48 @@ Set these in your inventory (`group_vars` or `host_vars` for `localhost`), or ov
 
 ### Sign-in
 
-These match the Entra ID paragraph in [step 4](deploy.md#4-deploy-the-azure-resources) and [Signing in with Microsoft Entra ID](authentication.md#signing-in-with-microsoft-entra-id).
+These match the Entra ID paragraph in [step 2](deploy.md#2-make-the-editors-secrets) and [Signing in with Microsoft Entra ID](authentication.md#signing-in-with-microsoft-entra-id).
 
 | Variable | Default | Purpose | Bicep parameter | deploy.md equivalent |
 | --- | --- | --- | --- | --- |
 | `recipepicker_editor_password_login` | `true` | Allow password login. When on, `recipepicker_editor_admin_password_hash` is required. | `passwordLogin` | `RECIPEBOX_PASSWORD_LOGIN` |
-| `recipepicker_editor_entra_tenant_id` | `""` | Entra ID tenant for sign-in. | `entraTenantId` | `RECIPEBOX_ENTRA_TENANT_ID` |
-| `recipepicker_editor_entra_client_id` | `""` | Client ID of the Entra ID sign-in app. Setting it turns Entra ID sign-in on, and makes `recipepicker_editor_entra_client_secret` required. | `entraClientId` | `RECIPEBOX_ENTRA_CLIENT_ID` |
-| `recipepicker_editor_entra_admins` | `""` | Who may sign in with Entra ID. | `entraAdmins` | `RECIPEBOX_ENTRA_ADMINS` |
+| `recipepicker_editor_manage_entra_app` | `false` | Create and maintain the sign-in app and its client secret. Turns Entra ID sign-in on. Leave `recipepicker_editor_entra_client_id` empty when this is on. | — | — |
+| `recipepicker_editor_entra_app_name` | `<app name>-signin` | Display name of the managed sign-in app. The role looks it up by this name before creating one. | — | — |
+| `recipepicker_editor_entra_secret_days` | `90` | How long each new client secret is valid. | — | — |
+| `recipepicker_editor_entra_secret_renew_days` | `14` | Create a new secret when the newest one expires within this many days. Run the playbook at least this often, or sign-in stops working when the secret expires. | — | — |
+| `recipepicker_editor_entra_rotate_secret` | `false` | Replace the secret on this run, whatever its expiry. Pass it with `-e recipepicker_editor_entra_rotate_secret=true`. | — | — |
+| `recipepicker_editor_entra_tenant_id` | `""` | Entra ID tenant for sign-in. With a managed app, an empty value means `global_azure_tenant`. | `entraTenantId` | `RECIPEBOX_ENTRA_TENANT_ID` |
+| `recipepicker_editor_entra_client_id` | `""` | Client ID of a sign-in app you registered yourself. Setting it turns Entra ID sign-in on, and makes `recipepicker_editor_entra_client_secret` required. Ignored with a managed app. | `entraClientId` | `RECIPEBOX_ENTRA_CLIENT_ID` |
+| `recipepicker_editor_entra_admins` | `""` | Comma-separated emails, UPNs or object IDs allowed to sign in with Entra ID, in addition to accounts with the `Recipes.Admin` app role. If it's empty, the role warns that only role holders can sign in. | `entraAdmins` | `RECIPEBOX_ENTRA_ADMINS` |
 
-The role doesn't create the Entra ID sign-in app. Register it yourself, with `https://<name>.azurewebsites.net/auth/entra/callback` as the redirect URI.
+#### Managed sign-in app
+
+With `recipepicker_editor_manage_entra_app`, the role follows the same pattern as the `entra_id_oauth2` role, with one difference: where the secret goes. Azure never returns a client secret after creating it, and the role doesn't write it back to `vault.yml`. Instead, the secret goes to Key Vault, on the run that creates it only. On later runs the role passes an empty `entraClientSecret`, and `main.bicep` leaves the stored secret alone. There's nothing to commit.
+
+A new secret is created when any of these is true:
+
+* the app has no unexpired secret;
+* the newest secret expires within `recipepicker_editor_entra_secret_renew_days`;
+* Key Vault doesn't hold `entra-client-secret` yet, for example on the first deploy. The role checks this through Azure Resource Manager, which returns a secret's metadata without its value, so the service principal needs no access to the vault's contents;
+* `recipepicker_editor_entra_rotate_secret` is on.
+
+The new secret is deployed to Key Vault and the app is restarted. Only then are the older credentials deleted, so a failed run leaves the old secret working. In check mode the role says whether a new secret would be created, but creates nothing.
+
+The role defines the `Recipes.Admin` app role but doesn't assign it to anyone. That would need the `AppRoleAssignment.ReadWrite.All` Graph permission, which is broad. Either list accounts in `recipepicker_editor_entra_admins`, or assign the role in **Enterprise applications → \<app name\>-signin → Users and groups**.
 
 ### Access and deploy identity
 
 | Variable | Default | Purpose | Bicep parameter | deploy.md equivalent |
 | --- | --- | --- | --- | --- |
 | `recipepicker_editor_admin_object_id` | `""` | Your own Entra object ID (`az ad signed-in-user show --query id -o tsv`). When set, you get **Key Vault Secrets Officer** on the vault, so you can read and change secrets by hand. Set it explicitly: the role signs in as a service principal, so it can't look you up. | `adminPrincipalId` | `AZURE_ADMIN_OBJECT_ID` |
-| `recipepicker_editor_manage_deploy_identity` | `true` | Create and maintain the GitHub Actions deploy identity. When off, no identity is created, `deployPrincipalId` is empty and no Contributor role is granted. Grant it yourself as in [Without Bicep](deploy.md#without-bicep). | — | Step 3 |
+| `recipepicker_editor_manage_deploy_identity` | `true` | Create and maintain the GitHub Actions deploy identity. When off, no identity is created, `deployPrincipalId` is empty and no Contributor role is granted. Grant it yourself as in [Without Bicep](deploy.md#without-bicep). | — | Priming: code deploy identity |
 | `recipepicker_editor_deploy_app_name` | `recipebox-deploy` | Display name of the deploy app registration. The role looks it up by this name before creating one. | — | `--display-name recipebox-deploy` |
 | `recipepicker_editor_github_environment` | `azure-editor` | GitHub environment the federated credential trusts. Must match the environment in `.github/workflows/azure-editor.yml`. | — | `environment:azure-editor` |
-| `recipepicker_editor_set_github_variables` | `false` | Set the repository's Actions variables with `gh variable set`. When off, the values are printed for you to add. | — | Step 5 |
+| `recipepicker_editor_set_github_variables` | `false` | Set the repository's Actions variables with `gh variable set`. When off, the values are printed for you to add. | — | Priming: GitHub variables |
 
 ### Secrets (vault.yml)
+
+> **Ansible Vault and Azure Key Vault are different things.** **Ansible Vault** is a feature of Ansible: `vault.yml` is a local file in the Ansible repository, encrypted with a password, and `ansible-vault edit` decrypts it for editing. **Azure Key Vault** is a service in Azure, a resource in the editor's resource group. The role decrypts `vault.yml` on the control node, passes the values to `main.bicep`, and Azure stores them in Key Vault, where the editor reads them. Nothing from Azure Key Vault is ever written back to `vault.yml` or to the control node.
 
 Each secret is written to Key Vault, with the same names as in [Changing a secret](deploy.md#changing-a-secret). Edit them with:
 
@@ -121,11 +152,11 @@ ansible-vault edit roles/recipepicker_editor/defaults/main/vault.yml
 | `recipepicker_editor_secret_key` | Always | `secret-key` | `RECIPEBOX_SECRET_KEY` | `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Changing it logs everyone out. |
 | `recipepicker_editor_api_token` | Always | `api-token` | `RECIPEBOX_API_TOKEN` | Same as the secret key, with a different value. |
 | `recipepicker_editor_github_token` | Always | `github-token` | `RECIPEBOX_GITHUB_TOKEN` | Fine-grained token with *Contents: Read and write* on the repository only. See [step 1](deploy.md#1-create-a-github-token-for-publish). |
-| `recipepicker_editor_entra_client_secret` | `recipepicker_editor_entra_client_id` is set | `entra-client-secret` | `RECIPEBOX_ENTRA_CLIENT_SECRET` | Client secret of the Entra ID sign-in app. |
+| `recipepicker_editor_entra_client_secret` | `recipepicker_editor_entra_client_id` is set, without a managed app | `entra-client-secret` | `RECIPEBOX_ENTRA_CLIENT_SECRET` | Client secret of the sign-in app you registered. With `recipepicker_editor_manage_entra_app`, leave it out: the role creates the secret. |
 
 `hash-password --save` writes the hash, the secret key and the API token together. Copy those three values from the file it writes into the vault.
 
-**The vault file is the source of truth for secrets.** Step 4 of deploy.md notes that a deploy without the secret variables leaves Key Vault alone. The role is different: it requires the secrets on every run and writes them every time. A secret changed only in Key Vault is overwritten by the next playbook run. To change a secret, edit the vault file and rerun the playbook. The restart is included.
+**The vault file is the source of truth for secrets.** In deploy.md, a deploy without the secret variables leaves Key Vault alone. The role is different: it requires the secrets on every run and writes them every time. A secret changed only in Key Vault is overwritten by the next playbook run. To change a secret, edit the vault file and rerun the playbook. The restart is included. The managed sign-in app's secret is the exception: Key Vault is its only copy (see [Managed sign-in app](#managed-sign-in-app)).
 
 ### Derived values (vars/main.yml)
 
@@ -134,10 +165,14 @@ These are computed from the variables above. Don't set them.
 | Variable | Value |
 | --- | --- |
 | `recipepicker_editor_url` | `https://<app name>.azurewebsites.net`. Becomes `RECIPEBOX_EDITOR_URL` and is the address polled in step 11. |
-| `recipepicker_editor_entra_enabled` | True when `recipepicker_editor_entra_client_id` is set. |
+| `recipepicker_editor_entra_enabled` | True when `recipepicker_editor_manage_entra_app` is on or `recipepicker_editor_entra_client_id` is set. |
+| `recipepicker_editor_entra_effective_client_id`, `_tenant_id`, `_secret` | What's passed to `entraClientId`, `entraTenantId` and `entraClientSecret`. They come from the managed app, or from your own variables and `vault.yml`. |
+| `recipepicker_editor_entra_redirect_uri` | `https://<app name>.azurewebsites.net/auth/entra/callback`. |
+| `recipepicker_editor_entra_app_role` | The `Recipes.Admin` app role. Its ID is derived from the app name, so it's the same on every run. |
+| `recipepicker_editor_entra_app_client_id`, `recipepicker_editor_entra_new_secret` | Set at run time by the sign-in app tasks. The new secret is defined only on a run that creates one. |
 | `recipepicker_editor_required_secrets` | The secrets that step 1 checks, depending on which login methods are on. |
 | `recipepicker_editor_bicep_parameters` | The parameter set written to `parameters.json`. It's the Ansible version of `main.bicepparam`. |
-| `recipepicker_editor_github_variables` | The Actions variables from step 5 of deploy.md. The tenant and subscription come from `global_azure_tenant` and `global_azure_subscription_id`. |
+| `recipepicker_editor_github_variables` | Some of the Actions variables that priming sets (see the note at the top). The tenant and subscription come from `global_azure_tenant` and `global_azure_subscription_id`. |
 | `recipepicker_editor_federated_credential` | Name `github-<environment>`, issuer `https://token.actions.githubusercontent.com`, subject `repo:<owner/name>:environment:<environment>`, audience `api://AzureADTokenExchange`. |
 | `recipepicker_editor_deploy_client_id`, `recipepicker_editor_deploy_object_id` | Set at run time by the deploy identity tasks. They become `AZURE_CLIENT_ID` and the `deployPrincipalId` parameter (`AZURE_DEPLOY_OBJECT_ID` in deploy.md). |
 
@@ -170,5 +205,6 @@ The role's messages say what to fix. The common ones:
 | `az login failed` | Check the `global_azure_sp_*` settings. The client secret may have expired. |
 | `Creating resource group ... failed` | Give the service principal Owner on the subscription, or create the group and grant Owner on it, using the printed commands. |
 | `The service principal can't grant roles` | Give it Owner, or Role Based Access Control Administrator, on the resource group. |
+| `Insufficient privileges` while updating the sign-in app | The app was registered by hand, so the service principal doesn't own it. Add the service principal as an owner of the app, or remove the app and let the role create it. |
 | `main.bicep not found` | Push `infra/` to the branch in `recipepicker_editor_infra_version`, or set `recipepicker_editor_infra_path`. |
 | Login page didn't answer 200 | If the code was never deployed, run the **Deploy editor to Azure** workflow. Otherwise read the log with `az webapp log tail`. |
