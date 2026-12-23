@@ -46,6 +46,13 @@ textarea { font-family: ui-monospace, Menlo, monospace; font-size: .9rem; }
   background: var(--accent); color: #fff; border-radius: 999px; padding: 0 .35rem; }
 .badge.draft { background: #cfd8e8; color: #1d2d4a; }
 .badge.del { background: #f2c2bd; color: #5a1410; }
+.badge.unsaved { background: #fff4d6; color: #5a4300; border: 1px dashed #c9a227; }
+.draft-status { padding: .1rem .45rem; border-radius: 4px; }
+.draft-status:empty { display: none; }
+.draft-status.unsaved, .draft-status.saving { background: #fff4d6; color: #5a4300; }
+.draft-status.saved { background: #dff0e3; color: #1f4a2a; }
+.draft-status.failed { background: #fde2df; color: #7a1d16; }
+.draft-status button { margin-left: .3rem; }
 .notice.draft { background: #e3eaf6; color: #1d2d4a; }
 .success { background: #dff0e3; color: #1f4a2a; border-radius: 8px; padding: .5rem .8rem; }
 .changes { width: 100%; border-collapse: collapse; margin: 1rem 0; }
