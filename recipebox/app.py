@@ -88,6 +88,7 @@ def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig 
     app.state.entra = entra
     publisher = publisher or make_publisher(store)
     app.state.publisher = publisher
+    drafts_on = bool(getattr(publisher, "drafts_enabled", False))  # GitHub backend: drafts branch
 
     def current_admin(request: Request) -> dict | None:
         return request.session.get("admin") if cfg.editable else None
@@ -113,7 +114,9 @@ def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig 
     def page(request: Request, name: str, status: int = 200, **ctx) -> HTMLResponse:
         admin = current_admin(request)
         ctx.setdefault("pending", pending_count() if admin else None)
-        html = env.get_template(name).render(admin=admin, can_edit=bool(admin), **ctx)
+        unsaved = publisher.unsaved_count() if admin and drafts_on else 0
+        html = env.get_template(name).render(admin=admin, can_edit=bool(admin), drafts_on=drafts_on,
+                                             unsaved=unsaved, **ctx)
         return HTMLResponse(html, status_code=status)
 
     def require_token(authorization: str | None = Header(default=None)):
@@ -329,6 +332,30 @@ def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig 
         store.delete(slug)
         return RedirectResponse(cfg.url(), status_code=303)
 
+    # ------------------------------------------------------------------ drafts (GitHub backend)
+    # Every page shows the unsaved-edit status; the page then posts here in the background, so the
+    # commit to the drafts branch runs inside a request (a serverless host may freeze an instance
+    # as soon as no request is in progress).
+    @app.post("/drafts/save/", include_in_schema=False, dependencies=[Depends(require_admin)])
+    async def drafts_save():
+        if not drafts_on:
+            raise HTTPException(404)
+        try:
+            saved = await run_in_threadpool(publisher.save_drafts)
+        except PublishError as e:
+            return JSONResponse({"error": str(e)}, status_code=502)
+        return {"saved": saved, "unsaved": publisher.unsaved_count()}
+
+    @app.post("/recipes/{slug}/discard/", include_in_schema=False, dependencies=[Depends(require_admin)])
+    async def discard_submit(slug: str, request: Request):
+        if not drafts_on:
+            raise HTTPException(404)
+        try:
+            await run_in_threadpool(publisher.discard, slugify(slug))
+        except PublishError as e:
+            return publish_page(request, 400, error=str(e))
+        return RedirectResponse(cfg.url("publish/"), status_code=303)
+
     # ------------------------------------------------------------------ publish (git or GitHub API)
     def publish_page(request: Request, status: int = 200, result=None, error: str | None = None, sync=None):
         info = publisher.info()
@@ -353,8 +380,9 @@ def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig 
     async def publish_submit(request: Request):
         form = await request.form()
         slugs = [str(s) for s in form.getlist("slug")]
+        extra = {"overwrite": [str(s) for s in form.getlist("overwrite")]} if drafts_on else {}
         try:
-            result = await run_in_threadpool(publisher.publish, slugs, str(form.get("message") or ""))
+            result = await run_in_threadpool(publisher.publish, slugs, str(form.get("message") or ""), **extra)
         except PublishError as e:
             return publish_page(request, 400, error=str(e))
         return publish_page(request, 200 if result.pushed else 502, result=result)
@@ -494,10 +522,9 @@ def app_from_env() -> FastAPI:  # for `uvicorn recipebox.app:app_from_env --fact
     app = create_app(Path(os.environ.get("RECIPEBOX_RECIPES") or "recipes"))
     pub = app.state.publisher
     if hasattr(pub, "sync") and getattr(pub, "synced", None) is not None:
-        # Hosted editor: fetch what changed on GitHub at every start (the first start downloads
-        # everything). Hosts like Azure's free tier stop idle apps, so this runs often and keeps
-        # the editor current. Runs in the background so the first page load isn't held up.
-        # Sync never overwrites local edits: those are reported as conflicts instead.
+        # Hosted editor: build the working copy from GitHub (main, with the drafts on top) at every
+        # start. Serverless hosts stop idle instances, so this runs often and keeps the editor
+        # current. Runs in the background so the first page load isn't held up.
         def startup_sync():
             try:
                 r = pub.sync()

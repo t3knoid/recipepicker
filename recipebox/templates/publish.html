@@ -6,6 +6,11 @@
 <p class="muted">Publishing marks drafts as published and commits the recipe files to GitHub
   {%- if info.kind == 'git' %} (with git, from this computer){% endif %}.
   GitHub Pages (or Cloudflare Pages) then rebuilds the public site, usually within a minute or two.</p>
+{% if drafts_on %}
+<p class="small muted">Saved edits are kept as drafts on the <code>drafts</code> branch on GitHub, which doesn't rebuild the
+  site. <strong>Unsaved</strong> edits are only on this server until the draft is saved, a few seconds after you save
+  the recipe. Publishing a recipe makes one commit on <code>main</code> and removes its drafts.</p>
+{% endif %}
 
 {% if sync %}
 <p class="success"><strong>Synced from GitHub.</strong>
@@ -14,8 +19,8 @@
   {% if not sync.downloaded and not sync.deleted %}Everything was already up to date.{% endif %}</p>
 {% if sync.conflicts %}
 <p class="error"><strong>Changed both here and on GitHub:</strong> {{ sync.conflicts|join(', ') }}.
-  Your copy here was kept. Publishing it would overwrite the GitHub version, so it's blocked: compare the two
-  (the GitHub version is in the repository's <code>recipes/</code> folder), delete or fix your copy, then sync again.</p>
+  Your copy here was kept. Publishing it would overwrite the GitHub version, so it's marked as a conflict below:
+  choose <strong>Overwrite</strong> to publish your version anyway, or <strong>Discard</strong> to take GitHub's.</p>
 {% endif %}
 {% endif %}
 
@@ -49,7 +54,7 @@
 <form method="post" action="{{ url('publish/') }}" class="editor publish">
   {% if changes %}
   <table class="changes">
-    <thead><tr><th><input type="checkbox" checked aria-label="Select all" data-select-all></th><th>Recipe</th><th>Change</th></tr></thead>
+    <thead><tr><th><input type="checkbox" checked aria-label="Select all" data-select-all></th><th>Recipe</th><th>Change</th>{% if drafts_on %}<th></th>{% endif %}</tr></thead>
     <tbody>
     {% for c in changes %}
       <tr>
@@ -60,7 +65,13 @@
           {% elif c.draft %}<span class="badge draft">draft</span> {{ 'new' if c.kind == 'new' else '' }}
           {% elif c.kind == 'new' %}<span class="badge">new</span>
           {% else %}<span class="badge">changed</span>{% endif %}
+          {% if drafts_on and not c.saved %}<span class="badge unsaved" title="Only on this server until the draft is saved">unsaved</span>{% endif %}
+          {% if c.conflict %}<span class="badge del" title="Changed on GitHub since you started editing">conflict</span>
+          <label class="small"><input type="checkbox" name="overwrite" value="{{ c.slug }}"> Overwrite GitHub's version</label>{% endif %}
         </td>
+        {% if drafts_on %}<td>{% if c.kind != 'draft' %}<button class="linklike small" type="submit" formnovalidate
+          formaction="{{ url('recipes/' ~ c.slug ~ '/discard/') }}" title="Throw away this edit and go back to the published version"
+          data-confirm="Discard your changes to {{ c.title }}? This can't be undone.">Discard</button>{% endif %}</td>{% endif %}
       </tr>
     {% endfor %}
     </tbody>
@@ -85,6 +96,9 @@
 <script>
   document.querySelectorAll("[data-select-all]").forEach((all) => all.addEventListener("change", () => {
     document.querySelectorAll('input[name="slug"]').forEach((b) => (b.checked = all.checked));
+  }));
+  document.querySelectorAll("[data-confirm]").forEach((b) => b.addEventListener("click", (e) => {
+    if (!confirm(b.dataset.confirm)) e.preventDefault();
   }));
 </script>
 {% endblock %}

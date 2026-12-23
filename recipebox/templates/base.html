@@ -16,6 +16,8 @@
       <a href="{{ url('tags/') }}">Tags</a>
       {% if can_edit %}<a class="btn small" href="{{ url('new/') }}">+ New recipe</a>
       <a href="{{ url('publish/') }}" title="Publish saved recipes to the public site">Publish{% if pending %} <span class="count">{{ pending }}</span>{% endif %}</a>{% endif %}
+      {% if admin and drafts_on %}<span class="draft-status small" data-draft-status data-unsaved="{{ unsaved }}"
+        data-save-url="{{ url('drafts/save/') }}" aria-live="polite"></span>{% endif %}
     </nav>
     {% if admin %}
     <form class="who" method="post" action="{{ url('logout/') }}">

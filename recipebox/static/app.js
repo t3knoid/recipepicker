@@ -1,5 +1,6 @@
 // Client-side features that work identically on the FastAPI site and the static site:
 // 1) serving scaler on recipe pages, 2) search over api/v1/search-index.json.
+// Plus, in the hosted editor only: 3) saving drafts to GitHub in the background.
 (function () {
   const BASE = document.body.dataset.base || "/";
 
@@ -114,4 +115,61 @@
       let t; qInput.addEventListener("input", () => { clearTimeout(t); t = setTimeout(run, 120); });
     })
     .catch(() => (status.textContent = "Couldn't load the search index."));
+})();
+
+// ---------- hosted editor: save unsaved edits as a draft on GitHub ----------
+// The server marks the page when edits are only on this server. A few seconds later (so a burst
+// of saves makes one commit) the page asks the server to commit them to the drafts branch. The
+// commit runs inside that request, so a serverless host keeps the instance alive until it's done.
+(function () {
+  const el = document.querySelector("[data-draft-status]");
+  if (!el) return;
+  const url = el.dataset.saveUrl;
+  let state = +el.dataset.unsaved > 0 ? "unsaved" : "idle";
+  let timer = null;
+
+  function show(next, text, title) {
+    state = next;
+    el.className = "draft-status small " + next;
+    el.textContent = text;
+    el.title = title || "";
+    if (next === "failed") {
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "linklike small";
+      retry.textContent = "Retry";
+      retry.addEventListener("click", save);
+      el.append(retry);
+    }
+  }
+
+  function save() {
+    clearTimeout(timer);
+    show("saving", "Saving draft…");
+    fetch(url, { method: "POST", credentials: "same-origin", headers: { Accept: "application/json" } })
+      .then((r) => r.json().catch(() => ({})).then((d) => ({ ok: r.ok, d })))
+      .then(({ ok, d }) => {
+        if (!ok) throw new Error(d.error || "The server didn't save the draft.");
+        show("saved", "Draft saved", "Saved to the drafts branch on GitHub. Publish to put it on the site.");
+      })
+      .catch((e) => show("failed", "Draft not saved", e.message));
+  }
+
+  if (state === "unsaved") {
+    show("unsaved", "Unsaved: only on this server", "Your latest edits are saved as a draft on GitHub in a moment.");
+    timer = setTimeout(save, 3000);
+  }
+  // Leaving before the timer fires: send the save anyway. A beacon outlives the page.
+  window.addEventListener("pagehide", () => {
+    if (state === "unsaved" && navigator.sendBeacon) {
+      clearTimeout(timer);
+      navigator.sendBeacon(url);
+    }
+  });
+  window.addEventListener("beforeunload", (e) => {
+    if (state === "failed" || state === "saving") {
+      e.preventDefault();
+      e.returnValue = "";
+    }
+  });
 })();

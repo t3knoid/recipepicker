@@ -3,8 +3,8 @@
 Two backends, picked by make_publisher():
   * GitPublisher (this file): runs `git` in your local clone. Used when the editor runs on your
     computer. Only files inside the recipes folder are committed; other staged changes are left alone.
-  * GitHubPublisher (github_publish.py): commits through the GitHub REST API. Used by a hosted
-    editor (e.g. Azure App Service), where there is no clone and maybe no git. Turned on by
+  * GitHubPublisher (github_publish.py): commits through the GitHub REST API, and keeps unpublished
+    drafts on a drafts branch. Used by the hosted editor, which has no clone. Turned on by
     RECIPEBOX_GITHUB_REPO + RECIPEBOX_GITHUB_TOKEN.
 
 Either way the commit lands on GitHub, which triggers the Pages workflow (or a Git-connected
@@ -35,6 +35,8 @@ class Change:
     kind: str            # new | modified | deleted | draft (committed, but still marked draft)
     title: str
     draft: bool = False
+    saved: bool = True       # GitHub backend: False while the edit is only on this server
+    conflict: bool = False   # GitHub backend: the recipe changed on GitHub since the edit started
 
 
 @dataclass
