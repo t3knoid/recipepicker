@@ -340,9 +340,11 @@ function Invoke-Prime {
     # Whether the infrastructure identity holds the role on the resource group.
     function Test-Role([string]$RoleId) {
         if (-not $infraObjectId -or -not $rgExists) { return $false }
-        $count = Invoke-Az role assignment list --assignee $infraObjectId --role $RoleId --scope $rgId `
-            --query 'length(@)' -o tsv
-        return $count -ne '0'
+        # No parentheses in the query (e.g. length(@)): az.cmd runs inside a cmd IF ( ... ) block,
+        # and an unquoted ')' closes it early ("-o was unexpected at this time").
+        $ids = Invoke-Az role assignment list --assignee $infraObjectId --role $RoleId --scope $rgId `
+            --query '[].id' -o tsv
+        return [bool]$ids
     }
 
     # Contributor deploys the resources; Role Based Access Control Administrator, limited by a
