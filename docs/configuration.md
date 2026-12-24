@@ -25,7 +25,7 @@ How `.env` is read:
 | Site | `RECIPEBOX_TITLE`, `RECIPEBOX_RECIPES`, `RECIPEBOX_BASE_URL`, `RECIPEBOX_BASE_PATH`, `RECIPEBOX_READONLY` | [`.env.example`](../.env.example) |
 | Admin login (your computer or server) | `RECIPEBOX_SECRET_KEY`, `RECIPEBOX_ADMIN_USER`, `RECIPEBOX_ADMIN_PASSWORD_HASH`, `RECIPEBOX_MIN_PASSWORD_LENGTH`, `RECIPEBOX_SESSION_HOURS`, `RECIPEBOX_LOGIN_MAX_ATTEMPTS`, `RECIPEBOX_LOGIN_LOCKOUT_MINUTES`, `RECIPEBOX_SECURE_COOKIE`, `RECIPEBOX_ALLOW_DEFAULT_LOGIN`, `RECIPEBOX_PROXY_HOPS` | [authentication.md](authentication.md) |
 | Microsoft Entra ID | `RECIPEBOX_ENTRA_*` | [authentication.md](authentication.md#signing-in-with-microsoft-entra-id) |
-| Hosted editor | `RECIPEBOX_GITHUB_REPO`, `RECIPEBOX_GITHUB_TOKEN`, `RECIPEBOX_GITHUB_BRANCH`, `RECIPEBOX_GITHUB_DRAFTS_BRANCH`, `RECIPEBOX_GITHUB_PATH`, `RECIPEBOX_EDITOR_URL` | [deploy.md](deploy.md#editor-on-azure-static-web-apps) |
+| Hosted editor | `RECIPEBOX_GITHUB_REPO`, `RECIPEBOX_GITHUB_TOKEN`, `RECIPEBOX_GITHUB_BRANCH`, `RECIPEBOX_GITHUB_DRAFTS_BRANCH`, `RECIPEBOX_GITHUB_PATH`, `RECIPEBOX_EDITOR_URL`, `RECIPEBOX_PUBLIC_URL` | [deploy.md](deploy.md#editor-on-azure-static-web-apps) |
 | Hosted sign-in | `RECIPEBOX_AUTH`, `RECIPEBOX_AUTH_PROVIDERS`, `RECIPEBOX_ADMIN_ROLE` | [authentication.md](authentication.md#signing-in-to-the-hosted-editor) |
 | REST API | `RECIPEBOX_API_TOKEN` | [api.md](api.md) |
 | Text import | `RECIPEBOX_LLM_BASE_URL`, `RECIPEBOX_LLM_MODEL`, `RECIPEBOX_LLM_API_KEY` | [importing.md](importing.md) |

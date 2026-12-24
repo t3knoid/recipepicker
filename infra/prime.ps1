@@ -500,6 +500,21 @@ function Invoke-Prime {
         RECIPEBOX_GITHUB_TOKEN = (Get-Setting RECIPEBOX_GITHUB_TOKEN)
     }
     if ($editorUrl) { $settings['RECIPEBOX_BASE_URL'] = $editorUrl }
+    # The public site, where visitors who aren't signed in as admin are sent (and where Log out ends
+    # up). From the env file, or else GitHub Pages' address for the repository, as https.
+    $publicUrl = Get-Setting RECIPEBOX_PUBLIC_URL
+    if (-not $publicUrl -and -not $NoGitHub -and (Get-Command gh -ErrorAction SilentlyContinue)) {
+        $publicUrl = Invoke-Native gh @('api', "repos/$repo/pages", '--jq', '.html_url') -AllowFail -Quiet
+        if ($script:NativeExit -ne 0) { $publicUrl = '' }
+        $publicUrl = $publicUrl -replace '^http://', 'https://'
+    }
+    $publicUrl = $publicUrl.TrimEnd('/')
+    if ($publicUrl) {
+        $settings['RECIPEBOX_PUBLIC_URL'] = $publicUrl
+        Write-Info "Visitors who aren't signed in as admin go to the public site, $publicUrl"
+    } else {
+        Write-Warn "No public site found: set RECIPEBOX_PUBLIC_URL in ${envPath}, or signed-out visitors browse a copy of the site at the editor's address."
+    }
     foreach ($name in $PassedSettings) {
         $value = Get-Setting $name
         if ($value) { $settings[$name] = $value }

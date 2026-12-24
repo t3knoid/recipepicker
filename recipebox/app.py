@@ -77,6 +77,11 @@ def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig 
     entra = EntraLogin(auth) if auth.entra_enabled and not auth.swa else None
     throttle = LoginThrottle(auth.login_max_attempts, auth.login_lockout_minutes * 60)
     secure_cookie = env_bool("RECIPEBOX_SECURE_COOKIE") or cfg.base_url.startswith("https://")
+    # Behind Static Web Apps: the public site, e.g. https://recipes.example.com. Visitors who aren't
+    # signed in as admin are sent there, so the editor's address is only for editing.
+    public_url = os.environ.get("RECIPEBOX_PUBLIC_URL", "").strip().rstrip("/")
+    if not public_url.startswith(("https://", "http://")):
+        public_url = ""
 
     app = FastAPI(title=f"{cfg.title} API", version=__version__, description=DESCRIPTION)
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
@@ -160,6 +165,22 @@ def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig 
             target = cfg.url("login/") + "?" + urlencode({"next": request.url.path})
             raise HTTPException(303, headers={"Location": target})
         raise HTTPException(401, "Log in to make changes")
+
+    def to_public_site(request: Request):
+        """On Static Web Apps, send visitors who aren't admins to the same page on the public site.
+
+        The editor renders the whole site, so without this a signed-out visitor (for example after
+        Log out, which returns here) would browse a copy of the public site at the editor's address.
+        """
+        if not (auth.swa and public_url) or current_admin(request):
+            return
+        if urlsplit(public_url).netloc == request.url.netloc:
+            return  # misconfigured to point at the editor itself: don't loop
+        path = request.url.path
+        base = cfg.url()
+        path = path[len(base) - 1:] if path.startswith(base) else path
+        target = public_url + path + ("?" + request.url.query if request.url.query else "")
+        raise HTTPException(302, headers={"Location": target})
 
     def login_page(request: Request, status: int = 200, error: str | None = None, next_url: str = "/"):
         next_url = safe_next(next_url, cfg.url())
@@ -245,31 +266,37 @@ def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig 
         return RedirectResponse(next_url, status_code=303)
 
     # ------------------------------------------------------------------ HTML pages
-    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False,
+             dependencies=[Depends(to_public_site)])
     def home(request: Request):
         recipes = visible(request)
         return page(request, "home.html", **home_ctx(recipes, store.tags(recipes)))
 
-    @app.get("/az/", response_class=HTMLResponse, include_in_schema=False)
+    @app.get("/az/", response_class=HTMLResponse, include_in_schema=False,
+             dependencies=[Depends(to_public_site)])
     def az(request: Request):
         return page(request, "list.html", **az_ctx(visible(request)))
 
-    @app.get("/tags/", response_class=HTMLResponse, include_in_schema=False)
+    @app.get("/tags/", response_class=HTMLResponse, include_in_schema=False,
+             dependencies=[Depends(to_public_site)])
     def tags_page(request: Request):
         return page(request, "tags.html", tags=store.tags(visible(request)))
 
-    @app.get("/tags/{tag}/", response_class=HTMLResponse, include_in_schema=False)
+    @app.get("/tags/{tag}/", response_class=HTMLResponse, include_in_schema=False,
+             dependencies=[Depends(to_public_site)])
     def tag_page(request: Request, tag: str):
         ctx = tag_ctx(visible(request), tag)
         if not ctx:
             return page(request, "404.html", status=404)
         return page(request, "list.html", **ctx)
 
-    @app.get("/search/", response_class=HTMLResponse, include_in_schema=False)
+    @app.get("/search/", response_class=HTMLResponse, include_in_schema=False,
+             dependencies=[Depends(to_public_site)])
     def search_page(request: Request, q: str = ""):
         return page(request, "search.html", q=q)
 
-    @app.get("/recipes/{slug}/", response_class=HTMLResponse, include_in_schema=False)
+    @app.get("/recipes/{slug}/", response_class=HTMLResponse, include_in_schema=False,
+             dependencies=[Depends(to_public_site)])
     def recipe_page(request: Request, slug: str):
         r = store.get(slug)
         if not r or (r.draft and not current_admin(request)):

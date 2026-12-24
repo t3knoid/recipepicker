@@ -163,6 +163,7 @@ The full list of limits is in [deploy.md](deploy.md#free-plan-limits).
 The halves are linked in only two places, both one-way:
 
 * **The public site links to the editor.** If `RECIPEBOX_EDITOR_URL` is set at build time, the public footer has an **Admin login** link to the hosted editor. The priming scripts rebuild the public site when that address changes, for example on moving to a custom domain. It's an ordinary link; the public site doesn't know whether anyone is logged in.
+* **The editor sends visitors back.** On Azure, anyone at the editor's address who isn't signed in as admin is redirected to the same page on the public site (`RECIPEBOX_PUBLIC_URL`). This is a redirect, not a dependency: if the setting is missing, the editor shows its own read-only copy instead.
 * **The editor writes to the repository**, never to the public site. The public site only changes when the workflow rebuilds it.
 
 Because of this, the public site keeps working if the editor is down, asleep or deleted. The editor can also be moved to another host without touching the public site.
@@ -186,7 +187,7 @@ The same package produces both halves:
 | Session theft | Signed, `HttpOnly`, `SameSite=Lax` cookie; HTTPS-only when the editor's URL is `https://`. On Azure, Static Web Apps' own `HttpOnly`, `Secure` cookie. |
 | The development login `admin`/`admin` | Only from localhost, and only while no other login is configured. Never in Static Web Apps mode. |
 | Script injection through recipe HTML | The editor's HTML is cleaned with `nh3` on save. |
-| Draft leaks | Drafts are filtered out of the public pages, API, search and the static build. The `drafts` branch isn't built by any workflow. |
+| Draft leaks | Drafts are filtered out of the public pages, API, search and the static build. On Azure, visitors who aren't admins don't see the editor's pages at all: they're redirected to the public site. The `drafts` branch isn't built by any workflow. |
 | GitHub access from Azure | A fine-grained token for one repository, with *Contents: Read and write* only. |
 | The write API on Azure | Off unless `RECIPEBOX_API_TOKEN` is set. |
 | Azure deploys | GitHub Actions signs in with OpenID Connect; no Azure password is stored. The deploy identity is Contributor on the Static Web App only, and is trusted only for runs in the `azure-editor` GitHub environment. The deployment token is read at run time and masked in the log. |

@@ -96,4 +96,4 @@ In the portal, open **Role management**, select the user, and delete them or rem
 
 ### Signing out
 
-**Log out** in the top bar signs you out of Static Web Apps. It doesn't sign you out of GitHub or Microsoft, so the next sign-in may not ask for your password.
+**Log out** in the top bar signs you out of Static Web Apps and takes you to the public site (see `RECIPEBOX_PUBLIC_URL` in [deploy.md](deploy.md#2-write-envazure)). Anyone at the editor's address who isn't signed in as admin is sent there too. It doesn't sign you out of GitHub or Microsoft, so the next sign-in may not ask for your password.

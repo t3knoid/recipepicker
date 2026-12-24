@@ -74,6 +74,7 @@ The role signs the control node's Azure CLI in as the service principal. Afterwa
 | `recipepicker_editor_auth_providers` | `github` | Sign-in providers: `github`, `aad`, or both. | `RECIPEBOX_AUTH_PROVIDERS` |
 | `recipepicker_editor_admin_role` | `admin` | Role that may edit. | `RECIPEBOX_ADMIN_ROLE` |
 | `recipepicker_editor_admin_invite` | `""` | Who to invite: a GitHub user name, or an email address for `aad`. Set it explicitly: the role signs in as a service principal, so it can't look you up. Empty skips the invitation, with a warning. | `AZURE_ADMIN_INVITE` |
+| `recipepicker_editor_public_url` | `""` | The public site, where visitors who aren't signed in as admin are sent. Empty: the repository's GitHub Pages `html_url` (`gh api repos/<repo>/pages`), changed to `https://`. If neither is available, warn. | `RECIPEBOX_PUBLIC_URL` |
 | `recipepicker_editor_custom_domain` | `""` | The editor's own domain, such as `edit.recipepicker.example.com`. A subdomain, validated by CNAME. | `AZURE_CUSTOM_DOMAIN` |
 | `recipepicker_editor_github_branch`, `_drafts_branch`, `_path` | `main`, `drafts`, `recipes` | Where recipes and drafts live in the repository. | `RECIPEBOX_GITHUB_BRANCH`, `RECIPEBOX_GITHUB_DRAFTS_BRANCH`, `RECIPEBOX_GITHUB_PATH` |
 | `recipepicker_editor_infra_repo_url` | `https://github.com/<github_repo>.git` | Where the role clones `infra/` from. | Your checkout |

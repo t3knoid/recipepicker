@@ -68,6 +68,7 @@ admin ─────► edit.recipepicker.example.com      Azure Static Web App
 * The public site stays on GitHub Pages, so it never sleeps, uses no Azure quota, and keeps your custom domain.
 * The editor runs as a Python Azure Function managed by the Static Web App, with HTTPS built in. It's at the app's `*.azurestaticapps.net` address, or [at your own domain](#using-your-own-domain-for-the-editor), such as `edit.recipepicker.example.com`.
 * **Sign-in is Static Web Apps' own**, with a GitHub account (and, if you choose, a Microsoft account). Only people you invite to the `admin` role can edit. The editor's password and Entra ID login aren't used there. See [Signing in to the hosted editor](authentication.md#signing-in-to-the-hosted-editor).
+* **The editor's address is only for editing.** Visitors who aren't signed in as admin, including you after **Log out**, are sent to the same page on the public site (`RECIPEBOX_PUBLIC_URL`). The editor renders the whole site, so without this they'd browse a copy of it at the editor's address. The read-only API at `/api/v1/` stays available.
 * The editor has no git clone and no lasting disk. At every start it downloads the recipes from GitHub (`main`, with your drafts on top) into a temporary folder.
 * **Save** keeps your edit on the editor at once, and a few seconds later commits it to the `drafts` branch on GitHub. No workflow builds that branch, so the public site doesn't change. Drafts survive the editor being stopped.
 * **Publish** commits the selected recipes to `main` in one commit, then squashes the `drafts` branch down to what's still unpublished. It refuses to overwrite a recipe that changed on GitHub since you started editing it, unless you choose to.
@@ -144,6 +145,7 @@ The Static Web App's name only has to be unique in your resource group: Azure ad
 | `AZURE_RESOURCE_GROUP` | `rg-<app name>` | Resource group to deploy into. |
 | `AZURE_SUBSCRIPTION_ID` | Your current `az` subscription | Subscription to use. |
 | `AZURE_DEPLOY_APP_NAME` | `recipebox-deploy` | Name of the deploy identity's app registration. |
+| `RECIPEBOX_PUBLIC_URL` | Your GitHub Pages address, as `https://` | The public site, where visitors who aren't signed in as admin are sent. Set it if the script can't look it up (no `gh`), or the site is elsewhere, such as Cloudflare Pages. |
 | `AZURE_CUSTOM_DOMAIN` | none | Your own domain for the editor, such as `edit.recipepicker.example.com`. See [Using your own domain for the editor](#using-your-own-domain-for-the-editor). |
 | `AZURE_ADMIN_INVITE` | Your `gh` user name | Who to invite to the `admin` role: a GitHub user name, or for `aad`, an email address. |
 | `RECIPEBOX_AUTH_PROVIDERS` | `github` | Sign-in providers offered: `github`, `aad`, or both, comma-separated. The first is used for the invitation. |
@@ -186,7 +188,7 @@ Near the end it prints an **invitation link**. Open it within 7 days, signed in 
 | Resource group | `rg-<app name>` | In `AZURE_LOCATION`. |
 | Code deploy identity | App registration `recipebox-deploy` | Federated credential `github-azure-editor`, subject `<prefix>:environment:azure-editor`, where `<prefix>` is the one GitHub reports for your repository (see [part C](#c-create-the-deploy-identity)). `main.bicep` gives it **Contributor on the Static Web App only**. |
 | Azure resources | Deployment `main` | `main.bicep`: the Static Web App and that role assignment. |
-| App settings | On the Static Web App | `RECIPEBOX_AUTH=swa`, `RECIPEBOX_GITHUB_REPO`, `RECIPEBOX_GITHUB_TOKEN`, `RECIPEBOX_BASE_URL`, and those of `RECIPEBOX_TITLE`, `RECIPEBOX_AUTH_PROVIDERS`, `RECIPEBOX_ADMIN_ROLE`, `RECIPEBOX_GITHUB_BRANCH`, `RECIPEBOX_GITHUB_DRAFTS_BRANCH`, `RECIPEBOX_GITHUB_PATH` and `RECIPEBOX_API_TOKEN` that are set. The whole list is replaced on every run. |
+| App settings | On the Static Web App | `RECIPEBOX_AUTH=swa`, `RECIPEBOX_GITHUB_REPO`, `RECIPEBOX_GITHUB_TOKEN`, `RECIPEBOX_BASE_URL`, `RECIPEBOX_PUBLIC_URL` (from `.env.azure`, or else the repository's GitHub Pages address as `https://`), and those of `RECIPEBOX_TITLE`, `RECIPEBOX_AUTH_PROVIDERS`, `RECIPEBOX_ADMIN_ROLE`, `RECIPEBOX_GITHUB_BRANCH`, `RECIPEBOX_GITHUB_DRAFTS_BRANCH`, `RECIPEBOX_GITHUB_PATH` and `RECIPEBOX_API_TOKEN` that are set. The whole list is replaced on every run. |
 | Custom domain | `AZURE_CUSTOM_DOMAIN` | Only when set. Attached with CNAME validation after its DNS record is found, and used for `RECIPEBOX_BASE_URL`, `RECIPEBOX_EDITOR_URL` and the invitation once Azure reports it **Ready**. Never detached: the script warns about domains that are attached but not set. |
 | Admin invitation | `AZURE_ADMIN_INVITE` | Role `admin` (or `RECIPEBOX_ADMIN_ROLE`), for the editor's address, valid for 7 days. Skipped if that user already has the role. |
 | GitHub environment | `azure-editor` | Created only if missing, limited to the `main` branch. An existing environment is left alone. |
@@ -376,6 +378,7 @@ echo "https://$HOST"
    | `RECIPEBOX_GITHUB_REPO` | `RECIPEBOX_GITHUB_REPO` from `.env.azure` |
    | `RECIPEBOX_GITHUB_TOKEN` | The token from step 1 |
    | `RECIPEBOX_BASE_URL` | The URL from part D |
+   | `RECIPEBOX_PUBLIC_URL` | The public site's address, such as `https://recipes.example.com` (your repository's **Settings → Pages** shows it), without a final `/` |
    | `RECIPEBOX_TITLE`, `RECIPEBOX_AUTH_PROVIDERS`, `RECIPEBOX_ADMIN_ROLE`, `RECIPEBOX_API_TOKEN`, … | Only those you set in `.env.azure` |
 
 **Check:** the list shows the settings. Values are hidden until you click **Show values**.
@@ -390,7 +393,7 @@ python - "$BODY" <<'PY'
 import json, os, sys
 names = ["RECIPEBOX_GITHUB_REPO", "RECIPEBOX_GITHUB_TOKEN", "RECIPEBOX_TITLE", "RECIPEBOX_AUTH_PROVIDERS",
          "RECIPEBOX_ADMIN_ROLE", "RECIPEBOX_GITHUB_BRANCH", "RECIPEBOX_GITHUB_DRAFTS_BRANCH",
-         "RECIPEBOX_GITHUB_PATH", "RECIPEBOX_API_TOKEN"]
+         "RECIPEBOX_GITHUB_PATH", "RECIPEBOX_API_TOKEN", "RECIPEBOX_PUBLIC_URL"]
 props = {"RECIPEBOX_AUTH": "swa", "RECIPEBOX_BASE_URL": "https://" + os.environ["HOST"]}
 props.update({n: os.environ[n] for n in names if os.environ.get(n)})
 json.dump({"properties": props}, open(sys.argv[1], "w"))
@@ -512,6 +515,7 @@ Static Web Apps signs people in, and the editor lets in only those with the `adm
 * **`Add the DNS record above … Nothing was changed`:** `AZURE_CUSTOM_DOMAIN` is set, but the domain isn't a CNAME for the editor's `azurestaticapps.net` host name yet. Add the record the script printed, wait until `nslookup` shows it (new records can take a few minutes, sometimes longer), and run the script again. A record proxied by Cloudflare doesn't show as a CNAME: set it to **DNS only**.
 * **The custom domain stays "Validating", or fails:** Azure can't see the CNAME record. Check it as above, then run the priming script again: it retries a failed domain. Until the domain is ready, the editor stays at its `azurestaticapps.net` address.
 * **"Isn't allowed to edit recipes" after moving to your own domain:** sign out (`/.auth/logout`) and sign in again at the new address. If that doesn't help, invite the account again for the new domain (see [Adding an admin](authentication.md#adding-an-admin), with your domain as **Domain**), and accept the invitation.
+* **The editor's address sends you to the public site:** you aren't signed in as admin there. Use **Admin login** on the public site, or open `/login/` at the editor's address. Pages for editing, such as `/new/` and `/publish/`, send you to sign in instead.
 * **`AZURE_LOCATION is … but Static Web Apps is only offered in …`:** pick a region from [Free plan limits](#free-plan-limits). An existing resource group can be in any region; only the Static Web App's region is limited.
 
 ## Running the editor on another server

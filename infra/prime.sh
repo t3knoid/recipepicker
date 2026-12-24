@@ -391,6 +391,20 @@ fi
 say "App settings"
 SETTINGS=("RECIPEBOX_AUTH=swa" "RECIPEBOX_GITHUB_REPO=$REPO" "RECIPEBOX_GITHUB_TOKEN=$RECIPEBOX_GITHUB_TOKEN")
 [ -z "$EDITOR_URL" ] || SETTINGS+=("RECIPEBOX_BASE_URL=$EDITOR_URL")
+# The public site, where visitors who aren't signed in as admin are sent (and where Log out ends
+# up). From the env file, or else GitHub Pages' address for the repository, as https.
+PUBLIC_URL=${RECIPEBOX_PUBLIC_URL:-}
+if [ -z "$PUBLIC_URL" ] && $USE_GH && command -v gh >/dev/null; then
+  PUBLIC_URL=$(gh api "repos/$REPO/pages" --jq .html_url 2>/dev/null | tr -d '\r' || true)
+  PUBLIC_URL=${PUBLIC_URL/#http:\/\//https://}
+fi
+PUBLIC_URL=${PUBLIC_URL%/}
+if [ -n "$PUBLIC_URL" ]; then
+  SETTINGS+=("RECIPEBOX_PUBLIC_URL=$PUBLIC_URL")
+  info "Visitors who aren't signed in as admin go to the public site, $PUBLIC_URL"
+else
+  warn "No public site found: set RECIPEBOX_PUBLIC_URL in $ENV_FILE, or signed-out visitors browse a copy of the site at the editor's address."
+fi
 for name in RECIPEBOX_TITLE RECIPEBOX_AUTH_PROVIDERS RECIPEBOX_ADMIN_ROLE RECIPEBOX_GITHUB_BRANCH \
   RECIPEBOX_GITHUB_DRAFTS_BRANCH RECIPEBOX_GITHUB_PATH RECIPEBOX_API_TOKEN; do
   [ -z "${!name:-}" ] || SETTINGS+=("$name=${!name}")

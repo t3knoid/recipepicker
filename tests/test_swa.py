@@ -97,6 +97,32 @@ def test_own_login_routes_are_off(client):
     assert r.status_code == 303 and r.headers["location"] == "/.auth/logout?post_logout_redirect_uri=%2F"
 
 
+def test_visitors_are_sent_to_the_public_site(tmp_path, monkeypatch):
+    for p in (FIX / "recipes").glob("*.yaml"):
+        (tmp_path / p.name).write_bytes(p.read_bytes())
+    monkeypatch.setenv("RECIPEBOX_PUBLIC_URL", "https://recipes.example.com/")
+    c = TestClient(create_app(tmp_path, auth=AuthConfig(mode="swa")), follow_redirects=False)
+    for path in ("/", "/az/", "/tags/", "/tags/vegan/", "/search/?q=ube", "/recipes/peanut-noodles/"):
+        for headers in ({}, NOT_ADMIN):
+            r = c.get(path, headers=headers)
+            assert r.status_code == 302 and r.headers["location"] == "https://recipes.example.com" + path
+    assert c.get("/", headers=ADMIN).status_code == 200                 # the admin stays
+    assert c.get("/recipes/peanut-noodles/", headers=ADMIN).status_code == 200
+    assert c.get("/new/").headers["location"] == "/login/?next=%2Fnew%2F"   # editor pages: to sign-in
+    assert c.get("/login/", headers=NOT_ADMIN).status_code == 200       # "isn't allowed" page stays
+    assert c.get("/api/v1/recipes").status_code == 200                  # the read API stays
+
+
+def test_public_site_redirect_is_off_by_default_and_never_loops(tmp_path, monkeypatch):
+    monkeypatch.delenv("RECIPEBOX_PUBLIC_URL", raising=False)
+    assert TestClient(create_app(tmp_path, auth=AuthConfig(mode="swa"))).get("/").status_code == 200
+    monkeypatch.setenv("RECIPEBOX_PUBLIC_URL", "http://testserver")    # the editor's own address
+    assert TestClient(create_app(tmp_path, auth=AuthConfig(mode="swa"))).get("/").status_code == 200
+    monkeypatch.setenv("RECIPEBOX_PUBLIC_URL", "https://recipes.example.com")
+    local = TestClient(create_app(tmp_path, auth=AuthConfig(secret_key="k")), follow_redirects=False)
+    assert local.get("/").status_code == 200                            # only behind Static Web Apps
+
+
 def test_several_providers_get_a_choice(tmp_path):
     c = TestClient(create_app(tmp_path, auth=AuthConfig(mode="swa", swa_providers=["github", "aad"])))
     page = c.get("/login/?next=/publish/").text
