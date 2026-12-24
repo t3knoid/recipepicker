@@ -571,7 +571,7 @@ def test_local_git_editor_has_no_drafts(tmp_path):
     assert c.post("/recipes/x/discard/").status_code == 404
 
 
-# ---------------------------------------------------------------- behind Azure's proxy
+# ---------------------------------------------------------------- behind a reverse proxy
 @pytest.mark.parametrize("xff,hops,expected", [
     ("203.0.113.9:51234", "1", "203.0.113.9"),
     ("127.0.0.1, 203.0.113.9:51234", "1", "203.0.113.9"),   # a visitor can't fake localhost

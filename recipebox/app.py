@@ -51,7 +51,7 @@ def client_ip(request: Request) -> str:
     ip = chain[-hops]
     if ip.startswith("["):                     # [IPv6]:port
         return ip[1:ip.find("]")] if "]" in ip else ip
-    if ip.count(":") == 1:                     # IPv4:port (Azure adds the port)
+    if ip.count(":") == 1:                     # IPv4:port (some proxies add the port)
         return ip.split(":")[0]
     return ip
 
@@ -601,9 +601,10 @@ def app_from_env(background_sync: bool = True) -> FastAPI:  # for `uvicorn recip
     app = create_app(Path(working_copy_dir()))
     pub = app.state.publisher
     if background_sync and hasattr(pub, "sync") and getattr(pub, "synced", None) is not None:
-        # Hosted editor: build the working copy from GitHub (main, with the drafts on top) at every
-        # start. Serverless hosts stop idle instances, so this runs often and keeps the editor
-        # current. Runs in the background so the first page load isn't held up.
+        # GitHub backend on your own server (`serve` with RECIPEBOX_GITHUB_REPO): build the working
+        # copy from GitHub (main, with the drafts on top) at every start, in the background so the
+        # first page load isn't held up. On Static Web Apps, swa.editor_app() syncs before the first
+        # request instead (background_sync=False): a fresh instance would show an empty site.
         def startup_sync():
             try:
                 r = pub.sync()
