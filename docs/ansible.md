@@ -29,10 +29,11 @@ The playbook runs on the control node (`hosts: localhost`) without root. Every s
 | 5. Resource group | Creates `rg-<app name>` if it doesn't exist. | [Part B](deploy.md#b-create-the-resource-group) |
 | 6. Deploy identity | For `recipebox-deploy` (environment `azure-editor`): finds or creates the app registration, its service principal and the `github-azure-editor` federated credential, whose subject is the repository's `sub_claim_prefix` (from `GET /repos/{owner}/{repo}/actions/oidc/customization/sub`) plus `:environment:azure-editor`. Corrects the subject if it changed. | [Part C](deploy.md#c-create-the-deploy-identity) |
 | 7. Deploy | `az deployment group create --name main --parameters main.bicepparam`, with `AZURE_STATIC_WEB_APP`, `AZURE_LOCATION` and `AZURE_DEPLOY_OBJECT_ID` in its environment. In check mode it runs `what-if` instead. | [Part D](deploy.md#d-create-the-static-web-app) |
+| 7a. Custom domain | Only when `recipepicker_editor_custom_domain` is set. If the domain isn't attached and **Ready** yet, checks that it's a CNAME for the default host name, and fails with the record to add if not (before step 5 when the app already exists, so nothing changes). Then `az staticwebapp hostname set --no-wait`, and polls `az staticwebapp hostname show` until **Ready** (up to 15 minutes; on timeout it carries on with the default address and warns). Warns about attached domains that aren't set, without detaching them. | [Using your own domain](deploy.md#using-your-own-domain-for-the-editor) |
 | 8. App settings | Replaces the Static Web App's settings with the list in [What priming creates](deploy.md#what-priming-creates), through `az rest --method put` with the body in a temporary file (mode 600) that is deleted afterwards. The task output is hidden. | [Part E](deploy.md#e-set-the-app-settings) |
-| 9. Admin invitation | If `recipepicker_editor_admin_invite` doesn't hold the admin role yet (`az staticwebapp users list`), runs `az staticwebapp users invite` for 168 hours and prints the link. | [Part F](deploy.md#f-invite-yourself-as-admin) |
+| 9. Admin invitation | If `recipepicker_editor_admin_invite` doesn't hold the admin role yet (`az staticwebapp users list`), runs `az staticwebapp users invite` for 168 hours, for the editor's address (the custom domain once it's ready), and prints the link. The user lookup matches `userDetails` or `displayName`: for GitHub users, the name is in `displayName`. | [Part F](deploy.md#f-invite-yourself-as-admin) |
 | 10. Clean up | Deletes the temporary folder, even when a step failed. | — |
-| 11. GitHub | With `gh`: creates the `azure-editor` environment if it's missing, limited to `main`, then sets the Actions variables and starts **Deploy editor to Azure**. An existing environment is left alone. Without `gh`, or in check mode, it prints what to set. | [Parts G, H and I](deploy.md#g-create-the-github-environment) |
+| 11. GitHub | With `gh`: creates the `azure-editor` environment if it's missing, limited to `main`, then sets the Actions variables and starts **Deploy editor to Azure**. If `RECIPEBOX_EDITOR_URL` changed, it also starts **Publish recipes** (`pages.yml`). An existing environment is left alone. Without `gh`, or in check mode, it prints what to set. | [Parts G, H and I](deploy.md#g-create-the-github-environment) |
 | 12. Check | Polls `<editor URL>/login/` until it answers 200. | [Step 4](deploy.md#4-use-it) |
 
 The GitHub token ([step 1](deploy.md#1-create-a-github-token-for-the-editor)) stays a manual step: create it, then put it in the vault file.
@@ -73,6 +74,7 @@ The role signs the control node's Azure CLI in as the service principal. Afterwa
 | `recipepicker_editor_auth_providers` | `github` | Sign-in providers: `github`, `aad`, or both. | `RECIPEBOX_AUTH_PROVIDERS` |
 | `recipepicker_editor_admin_role` | `admin` | Role that may edit. | `RECIPEBOX_ADMIN_ROLE` |
 | `recipepicker_editor_admin_invite` | `""` | Who to invite: a GitHub user name, or an email address for `aad`. Set it explicitly: the role signs in as a service principal, so it can't look you up. Empty skips the invitation, with a warning. | `AZURE_ADMIN_INVITE` |
+| `recipepicker_editor_custom_domain` | `""` | The editor's own domain, such as `edit.recipepicker.example.com`. A subdomain, validated by CNAME. | `AZURE_CUSTOM_DOMAIN` |
 | `recipepicker_editor_github_branch`, `_drafts_branch`, `_path` | `main`, `drafts`, `recipes` | Where recipes and drafts live in the repository. | `RECIPEBOX_GITHUB_BRANCH`, `RECIPEBOX_GITHUB_DRAFTS_BRANCH`, `RECIPEBOX_GITHUB_PATH` |
 | `recipepicker_editor_infra_repo_url` | `https://github.com/<github_repo>.git` | Where the role clones `infra/` from. | Your checkout |
 | `recipepicker_editor_infra_version` | `main` | Branch, tag or commit to clone. Pin one to make deploys repeatable. | — |
@@ -102,7 +104,7 @@ ansible-vault edit roles/recipepicker_editor/defaults/main/vault.yml
 
 | Variable | Value |
 | --- | --- |
-| `recipepicker_editor_url` | `https://<default hostname>`, read with `az staticwebapp show` after the deploy. Becomes `RECIPEBOX_BASE_URL`, `RECIPEBOX_EDITOR_URL` and the address step 12 polls. |
+| `recipepicker_editor_url` | `https://<custom domain>` once that's ready, otherwise `https://<default hostname>`, read with `az staticwebapp show` after the deploy. Becomes `RECIPEBOX_BASE_URL`, `RECIPEBOX_EDITOR_URL` and the address step 12 polls. |
 | `recipepicker_editor_bicep_environment` | `AZURE_STATIC_WEB_APP`, `AZURE_LOCATION` and `AZURE_DEPLOY_OBJECT_ID`: what `main.bicepparam` reads. |
 | `recipepicker_editor_app_settings` | The settings in [What priming creates](deploy.md#what-priming-creates). Empty optional values are left out. |
 | `recipepicker_editor_github_variables` | `AZURE_STATIC_WEB_APP`, `AZURE_RESOURCE_GROUP`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_CLIENT_ID`, `RECIPEBOX_EDITOR_URL` and `RECIPEBOX_AUTH_PROVIDERS`. Empty values aren't set. |

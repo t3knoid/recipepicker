@@ -76,7 +76,7 @@ The editor runs in this mode when `RECIPEBOX_AUTH=swa`. The priming script sets 
 Admins are added by invitation. The priming script invites you (`AZURE_ADMIN_INVITE`, or your GitHub user name) the first time. To invite someone else:
 
 1. In the [Azure portal](https://portal.azure.com), open the Static Web App, then **Settings → Role management → Invite**.
-2. Choose the provider (**GitHub**, or **Microsoft Entra ID** for a Microsoft account), and enter their GitHub user name or email address. **Domain:** the editor's address. **Role:** `admin`. **Invitation expiration:** up to 168 hours (7 days).
+2. Choose the provider (**GitHub**, or **Microsoft Entra ID** for a Microsoft account), and enter their GitHub user name or email address. **Domain:** the editor's address: your custom domain if you set `AZURE_CUSTOM_DOMAIN`, otherwise the `azurestaticapps.net` one. **Role:** `admin`. **Invitation expiration:** up to 168 hours (7 days).
 3. Click **Generate** and send them the link. They open it, sign in with that account, and accept.
 
 Or with the Azure CLI:
@@ -84,7 +84,7 @@ Or with the Azure CLI:
 ```bash
 az staticwebapp users invite --name <app> --resource-group <group> \
   --authentication-provider GitHub --user-details <github-user> --roles admin \
-  --domain <app address without https://> --invitation-expiration-in-hours 168 \
+  --domain <editor address without https://> --invitation-expiration-in-hours 168 \
   --query invitationUrl -o tsv
 ```
 

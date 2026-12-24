@@ -4,6 +4,9 @@
 # .github/workflows/azure-editor.yml deploys the editor's code on every push, signing in with
 # OpenID Connect and no stored password.
 #
+# With AZURE_CUSTOM_DOMAIN set, it also attaches that domain (after checking its CNAME record)
+# and makes it the editor's address.
+#
 # Usage: infra/prime.sh [--env-file FILE] [--dry-run] [--yes] [--no-github]
 #   --env-file FILE  settings and secrets to use (default: .env.azure)
 #   --dry-run        report what would change; create nothing
@@ -23,7 +26,7 @@ DRY_RUN=false
 ASSUME_YES=false
 USE_GH=true
 
-usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
   case $1 in
@@ -71,6 +74,23 @@ json_str() {
   printf '"%s"' "$s"
 }
 
+# The CNAME target of a DNS name, lower case without the final dot; empty if it has none.
+# Returns 2 when there's no lookup tool. The name is passed with a final dot so the resolver
+# doesn't append a search domain (Windows nslookup does).
+cname_of() {
+  local out
+  if command -v dig >/dev/null; then
+    out=$(dig +short CNAME "$1." 2>/dev/null | head -n 1)
+  elif command -v nslookup >/dev/null; then
+    out=$(nslookup -type=CNAME "$1." 2>/dev/null | sed -n 's/.*canonical name *= *//p' | head -n 1)
+  else
+    return 2
+  fi
+  out=${out%$'\r'}
+  out=${out%.}
+  printf '%s' "$out" | tr '[:upper:]' '[:lower:]'
+}
+
 TMP_FILES=()
 cleanup() { if [ ${#TMP_FILES[@]} -gt 0 ]; then rm -f "${TMP_FILES[@]}"; fi; }
 trap cleanup EXIT
@@ -112,6 +132,16 @@ done
 case ${PROVIDERS[0]} in github) PROVIDER=GitHub ;; aad) PROVIDER=AAD ;; esac   # az staticwebapp users names
 ROLE=${RECIPEBOX_ADMIN_ROLE:-admin}
 
+# Optional custom domain for the editor, such as edit.recipes.example.com (a subdomain: Static Web
+# Apps validates it with a CNAME record). Accepted with or without https:// and a final slash.
+DOMAIN=$(printf %s "${AZURE_CUSTOM_DOMAIN:-}" | tr '[:upper:]' '[:lower:]' | sed -e 's#^https\{0,1\}://##' -e 's#/.*$##' -e 's/\.$//')
+if [ -n "$DOMAIN" ]; then
+  [[ $DOMAIN =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$ ]] ||
+    die "AZURE_CUSTOM_DOMAIN must be a host name such as edit.recipes.example.com, not ${AZURE_CUSTOM_DOMAIN}."
+  [[ $DOMAIN == *.*.* ]] ||
+    die "AZURE_CUSTOM_DOMAIN must be a subdomain such as edit.$DOMAIN: a CNAME record can't sit at the root of a domain."
+fi
+
 APP=$AZURE_STATIC_WEB_APP
 REPO=$RECIPEBOX_GITHUB_REPO
 RG=${AZURE_RESOURCE_GROUP:-rg-$APP}
@@ -141,6 +171,54 @@ fi
 TENANT_ID=$(az account show --query tenantId -o tsv)
 SUBSCRIPTION_ID=$(az account show --query id -o tsv)
 info "Subscription $(az account show --query name -o tsv) ($SUBSCRIPTION_ID)"
+
+# ── Custom domain: the DNS check, before anything changes ────────────────────────────────
+
+domain_status() {
+  az staticwebapp hostname show --name "$APP" --resource-group "$RG" --hostname "$DOMAIN" \
+    --query status -o tsv 2>/dev/null | tr -d '\r' || true
+}
+
+# 0: the domain is a CNAME for $1. 1: it isn't, and the record to add is printed. 3: no lookup tool.
+check_cname() {
+  local target rc=0
+  target=$(cname_of "$DOMAIN") || rc=$?
+  if [ "$rc" -eq 2 ]; then
+    warn "No dig or nslookup to check the DNS record, so Azure checks it instead."
+    return 3
+  fi
+  if [ "$target" = "$1" ]; then
+    info "DNS: $DOMAIN is a CNAME for $1"
+    return 0
+  fi
+  if [ -z "$target" ]; then info "DNS: $DOMAIN has no CNAME record."; else info "DNS: $DOMAIN is a CNAME for $target, not $1."; fi
+  info "Add this record where the domain's DNS is hosted. Most providers want the name without the"
+  info "zone (edit.recipes for edit.recipes.example.com). If the provider can proxy traffic"
+  info "(Cloudflare's orange cloud), set the record to DNS only."
+  info "  Type CNAME   Name $DOMAIN   Target $1"
+  return 1
+}
+
+DOMAIN_STATUS= DNS_RC=
+if [ -n "$DOMAIN" ]; then
+  say "Custom domain $DOMAIN"
+  current_host=$(az staticwebapp show --name "$APP" --resource-group "$RG" --query defaultHostname -o tsv 2>/dev/null | tr -d '\r' || true)
+  if [ -z "$current_host" ]; then
+    info "The Static Web App doesn't exist yet. The address the CNAME record must point to is shown once it's deployed."
+  else
+    DOMAIN_STATUS=$(domain_status)
+    if [ "$DOMAIN_STATUS" = Ready ]; then
+      info "Attached to $APP and ready"
+    else
+      DNS_RC=0
+      check_cname "$current_host" || DNS_RC=$?
+      if [ "$DNS_RC" -eq 1 ]; then
+        $DRY_RUN || die "Add the DNS record above, wait until nslookup -type=CNAME $DOMAIN shows it, then run this again. Nothing was changed."
+        warn "A real run stops here until the record exists."
+      fi
+    fi
+  fi
+fi
 
 # ── Resource group ───────────────────────────────────────────────────────────────────────
 
@@ -256,6 +334,57 @@ if $SITE_EXISTS; then
   info "The editor is at $EDITOR_URL"
 fi
 
+# ── Custom domain: attach it, and use it as the editor's address once it's ready ─────────
+
+INVITE_HOST=$HOST_NAME
+if [ -n "$DOMAIN" ] && $SITE_EXISTS; then
+  if [ "$DOMAIN_STATUS" != Ready ]; then
+    say "Custom domain $DOMAIN"
+    rc=${DNS_RC:-}   # checked above, unless the app was only created by this run
+    if [ -z "$rc" ]; then rc=0; check_cname "$HOST_NAME" || rc=$?; fi
+    if [ "$rc" -eq 1 ]; then
+      info "Using $EDITOR_URL until then: add the record and run this again."
+    elif $DRY_RUN; then
+      would "attach $DOMAIN to $APP, wait until it's ready, and use https://$DOMAIN as the editor's address"
+    else
+      if [ -z "$DOMAIN_STATUS" ] || [ "$DOMAIN_STATUS" = Failed ]; then
+        az staticwebapp hostname set --name "$APP" --resource-group "$RG" --hostname "$DOMAIN" --no-wait -o none
+        info "Attaching it. Azure validates the record and issues a certificate: a few minutes, up to an hour."
+      else
+        info "Attached, status $DOMAIN_STATUS"
+      fi
+      deadline=$((SECONDS + 900)) last=
+      while :; do
+        DOMAIN_STATUS=$(domain_status)
+        case $DOMAIN_STATUS in Ready | Failed) break ;; esac
+        [ "$SECONDS" -lt "$deadline" ] || break
+        [ "$DOMAIN_STATUS" = "$last" ] || info "Waiting: ${DOMAIN_STATUS:-pending}"
+        last=$DOMAIN_STATUS
+        sleep 20
+      done
+      case $DOMAIN_STATUS in
+        Ready) info "Ready" ;;
+        Failed) warn "Azure couldn't validate $DOMAIN. Check the DNS record, then run this again. Using $EDITOR_URL for now." ;;
+        *) warn "$DOMAIN is still ${DOMAIN_STATUS:-pending} after 15 minutes. Using $EDITOR_URL for now: run this again later to switch." ;;
+      esac
+    fi
+  fi
+  if [ "$DOMAIN_STATUS" = Ready ]; then
+    EDITOR_URL=https://$DOMAIN
+    INVITE_HOST=$DOMAIN
+    info "The editor is at $EDITOR_URL"
+  fi
+fi
+
+# Custom domains attached to the app but no longer in the env file. Detaching is left to you.
+if $SITE_EXISTS; then
+  for d in $(az staticwebapp hostname list --name "$APP" --resource-group "$RG" --query "[].name" -o tsv 2>/dev/null | tr -d '\r'); do
+    [ "$d" != "$DOMAIN" ] || continue
+    warn "$d is attached to $APP but isn't AZURE_CUSTOM_DOMAIN. To detach it:"
+    warn "  az staticwebapp hostname delete --name $APP --resource-group $RG --hostname $d --yes"
+  done
+fi
+
 # ── App settings ─────────────────────────────────────────────────────────────────────────
 # The whole list, replaced. Sent from a file, so no secret is on a command line.
 
@@ -303,14 +432,14 @@ elif ! $SITE_EXISTS; then
   would "invite $INVITEE ($PROVIDER) to the $ROLE role"
 else
   roles=$(az staticwebapp users list --name "$APP" --resource-group "$RG" \
-    --query "[?userDetails=='$INVITEE'].roles" -o tsv)
+    --query "[?userDetails=='$INVITEE' || displayName=='$INVITEE'].roles" -o tsv | tr -d '\r')
   if [[ ",${roles//[[:space:]]/}," == *",$ROLE,"* ]]; then
     info "$INVITEE already has the $ROLE role"
   elif $DRY_RUN; then
     would "invite $INVITEE ($PROVIDER) to the $ROLE role"
   else
     link=$(az staticwebapp users invite --name "$APP" --resource-group "$RG" \
-      --authentication-provider "$PROVIDER" --user-details "$INVITEE" --roles "$ROLE" --domain "$HOST_NAME" \
+      --authentication-provider "$PROVIDER" --user-details "$INVITEE" --roles "$ROLE" --domain "$INVITE_HOST" \
       --invitation-expiration-in-hours 168 --query invitationUrl -o tsv)
     info "Invited $INVITEE ($PROVIDER) to the $ROLE role. Open this link, signed in as $INVITEE, within 7 days:"
     info "  $link"
@@ -343,6 +472,7 @@ if ! $USE_GH || $DRY_RUN; then
   info "Under Settings → Environments, create $CODE_ENV, limited to the main branch."
   if ! $DRY_RUN; then
     info "Then run \"Deploy editor to Azure\" from the Actions tab to deploy the code."
+    [ -z "$DOMAIN" ] || info "If RECIPEBOX_EDITOR_URL changed, also run the Pages workflow, so the site's Admin login link follows."
     exit 0
   fi
 fi
@@ -365,11 +495,21 @@ JSON
   info "Created environment $CODE_ENV, limited to the main branch"
 fi
 
+OLD_EDITOR_URL=$(gh variable get RECIPEBOX_EDITOR_URL --repo "$REPO" 2>/dev/null || true)
 for pair in "${VARIABLES[@]}"; do
   [ -n "${pair#*=}" ] || continue
   gh variable set "${pair%%=*}" --repo "$REPO" --body "${pair#*=}"
 done
 info "Set the repository variables."
+
+# The public site's Admin login link is built from RECIPEBOX_EDITOR_URL, so rebuild it on a change.
+if [ -n "$EDITOR_URL" ] && [ "$EDITOR_URL" != "$OLD_EDITOR_URL" ]; then
+  if gh workflow run pages.yml --repo "$REPO" --ref main 2>/dev/null; then
+    info "The editor's address changed: started the Pages build, so the site's Admin login link follows."
+  else
+    warn "The editor's address changed. Run the Pages workflow from the Actions tab, so the site's Admin login link follows."
+  fi
+fi
 
 if $SITE_EXISTS; then
   if gh workflow run azure-editor.yml --repo "$REPO" --ref main 2>/dev/null; then
@@ -378,6 +518,9 @@ if $SITE_EXISTS; then
     warn "Couldn't start \"Deploy editor to Azure\". Push .github/workflows/ to main, then run it from the Actions tab."
   fi
   say "Primed. Open $EDITOR_URL/login/ once the code deploy finishes (Actions tab)."
+  if [ -n "$DOMAIN" ] && [ "$INVITE_HOST" = "$DOMAIN" ] && [ "$OLD_EDITOR_URL" != "$EDITOR_URL" ]; then
+    info "New address: sign out and in again there. If it says your account isn't allowed, see docs/deploy.md, Troubleshooting."
+  fi
 else
   say "Primed, apart from the Static Web App: run again to deploy it."
 fi

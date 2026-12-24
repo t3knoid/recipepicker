@@ -7,6 +7,8 @@ The setup that needs your own rights (Owner of the subscription, or of the resou
 
 Safe to run again: it finds what exists and creates only what is missing. Each run also sets the editor's app settings from the env file, which is how you change a setting or a secret: the env file must hold the GitHub token every time.
 
+With AZURE_CUSTOM_DOMAIN set, it also attaches that domain (after checking its CNAME record) and makes it the editor's address.
+
 What it creates is listed in docs/deploy.md ("What priming creates"). infra/prime.sh and the Ansible role recipepicker_editor prime the same way: keep all three in step.
 
 Runs in Windows PowerShell 5.1 and PowerShell 7. If scripts are blocked, run it with
@@ -115,6 +117,30 @@ function Confirm-Deploy([string]$Question) {
     return $answer -match '^[yY]'
 }
 
+# The CNAME target of a DNS name, lower case without the final dot; '' if it has none, $null when
+# there's no way to look it up. The name gets a final dot so no search domain is appended.
+function Get-CnameTarget([string]$Name) {
+    if (Get-Command Resolve-DnsName -ErrorAction SilentlyContinue) {
+        try {
+            $record = @(Resolve-DnsName -Name "$Name." -Type CNAME -DnsOnly -ErrorAction Stop |
+                    Where-Object { "$($_.Type)" -eq 'CNAME' }) | Select-Object -First 1
+        } catch { return '' }   # the name doesn't exist
+        if ($record) { return "$($record.NameHost)".TrimEnd('.').ToLowerInvariant() }
+        return ''
+    }
+    if (Get-Command dig -ErrorAction SilentlyContinue) {
+        $out = Invoke-Native dig @('+short', 'CNAME', "$Name.") -AllowFail -Quiet
+        return "$(@($out -split "`n")[0])".Trim().TrimEnd('.').ToLowerInvariant()
+    }
+    if (Get-Command nslookup -ErrorAction SilentlyContinue) {
+        $out = Invoke-Native nslookup @('-type=CNAME', "$Name.") -AllowFail -Quiet
+        $line = @($out -split "`n" | Where-Object { $_ -match 'canonical name\s*=\s*(\S+)' }) | Select-Object -First 1
+        if ($line -and $line -match 'canonical name\s*=\s*(\S+)') { return $Matches[1].TrimEnd('.').ToLowerInvariant() }
+        return ''
+    }
+    return $null
+}
+
 function New-TempJson([string]$Json) {
     $path = [IO.Path]::GetTempFileName()
     [IO.File]::WriteAllText($path, $Json, (New-Object Text.UTF8Encoding $false))
@@ -213,6 +239,19 @@ function Invoke-Prime {
     }
     $role = Get-Setting RECIPEBOX_ADMIN_ROLE 'admin'
 
+    # Optional custom domain for the editor, such as edit.recipes.example.com (a subdomain: Static
+    # Web Apps validates it with a CNAME record). Accepted with or without https:// and a final slash.
+    $domainSetting = Get-Setting AZURE_CUSTOM_DOMAIN
+    $domain = ($domainSetting.ToLowerInvariant() -replace '^https?://', '' -replace '/.*$', '').TrimEnd('.')
+    if ($domain) {
+        if ($domain -notmatch '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$') {
+            Stop-Prime "AZURE_CUSTOM_DOMAIN must be a host name such as edit.recipes.example.com, not $domainSetting."
+        }
+        if ($domain -notlike '*.*.*') {
+            Stop-Prime "AZURE_CUSTOM_DOMAIN must be a subdomain such as edit.${domain}: a CNAME record can't sit at the root of a domain."
+        }
+    }
+
     $rg = Get-Setting AZURE_RESOURCE_GROUP "rg-$app"
     $deployApp = Get-Setting AZURE_DEPLOY_APP_NAME 'recipebox-deploy'
     $codeEnv = 'azure-editor'     # must match .github/workflows/azure-editor.yml
@@ -235,6 +274,47 @@ function Invoke-Prime {
     $tenantId = Invoke-Az account show --query tenantId -o tsv
     $subscriptionId = Invoke-Az account show --query id -o tsv
     Write-Info "Subscription $(Invoke-Az account show --query name -o tsv) ($subscriptionId)"
+
+    # Custom domain: the DNS check, before anything changes
+    $getDomainStatus = { Get-AzValue staticwebapp hostname show --name $app --resource-group $rg --hostname $domain --query status -o tsv }
+    # 0: the domain is a CNAME for the host. 1: it isn't, and the record to add is printed. 3: no lookup tool.
+    $checkCname = {
+        param([string]$Target)
+        $found = Get-CnameTarget $domain
+        if ($null -eq $found) {
+            Write-Warn 'No way to look up DNS records here, so Azure checks the record instead.'
+            return 3
+        }
+        if ($found -eq $Target) { Write-Info "DNS: $domain is a CNAME for $Target"; return 0 }
+        if (-not $found) { Write-Info "DNS: $domain has no CNAME record." } else { Write-Info "DNS: $domain is a CNAME for $found, not $Target." }
+        Write-Info "Add this record where the domain's DNS is hosted. Most providers want the name without the"
+        Write-Info 'zone (edit.recipes for edit.recipes.example.com). If the provider can proxy traffic'
+        Write-Info "(Cloudflare's orange cloud), set the record to DNS only."
+        Write-Info "  Type CNAME   Name $domain   Target $Target"
+        return 1
+    }
+    $domainStatus = ''
+    $dnsResult = $null
+    if ($domain) {
+        Write-Step "Custom domain $domain"
+        $currentHost = Get-AzValue staticwebapp show --name $app --resource-group $rg --query defaultHostname -o tsv
+        if (-not $currentHost) {
+            Write-Info "The Static Web App doesn't exist yet. The address the CNAME record must point to is shown once it's deployed."
+        } else {
+            $domainStatus = & $getDomainStatus
+            if ($domainStatus -eq 'Ready') {
+                Write-Info "Attached to $app and ready"
+            } else {
+                $dnsResult = & $checkCname $currentHost
+                if ($dnsResult -eq 1) {
+                    if (-not $DryRun) {
+                        Stop-Prime "Add the DNS record above, wait until Resolve-DnsName $domain -Type CNAME shows it, then run this again. Nothing was changed."
+                    }
+                    Write-Warn 'A real run stops here until the record exists.'
+                }
+            }
+        }
+    }
 
     # Resource group
     Write-Step "Resource group $rg"
@@ -360,6 +440,58 @@ function Invoke-Prime {
     }
     $editorUrl = if ($hostName) { "https://$hostName" } else { '' }
 
+    # Custom domain: attach it, and use it as the editor's address once it's ready
+    $inviteHost = $hostName
+    if ($domain -and $siteExists) {
+        if ($domainStatus -ne 'Ready') {
+            Write-Step "Custom domain $domain"
+            $result = if ($null -ne $dnsResult) { $dnsResult } else { & $checkCname $hostName }   # checked above, unless this run created the app
+            if ($result -eq 1) {
+                Write-Info "Using $editorUrl until then: add the record and run this again."
+            } elseif ($DryRun) {
+                Write-Would "attach $domain to $app, wait until it's ready, and use https://$domain as the editor's address"
+            } else {
+                if (-not $domainStatus -or $domainStatus -eq 'Failed') {
+                    Invoke-Az staticwebapp hostname set --name $app --resource-group $rg --hostname $domain --no-wait -o none | Out-Null
+                    Write-Info 'Attaching it. Azure validates the record and issues a certificate: a few minutes, up to an hour.'
+                } else {
+                    Write-Info "Attached, status $domainStatus"
+                }
+                $deadline = (Get-Date).AddMinutes(15)
+                $last = $null
+                while ($true) {
+                    $domainStatus = & $getDomainStatus
+                    if ($domainStatus -eq 'Ready' -or $domainStatus -eq 'Failed' -or (Get-Date) -ge $deadline) { break }
+                    if ($domainStatus -ne $last) { Write-Info "Waiting: $(if ($domainStatus) { $domainStatus } else { 'pending' })" }
+                    $last = $domainStatus
+                    Start-Sleep -Seconds 20
+                }
+                if ($domainStatus -eq 'Ready') {
+                    Write-Info 'Ready'
+                } elseif ($domainStatus -eq 'Failed') {
+                    Write-Warn "Azure couldn't validate $domain. Check the DNS record, then run this again. Using $editorUrl for now."
+                } else {
+                    Write-Warn "$domain is still $(if ($domainStatus) { $domainStatus } else { 'pending' }) after 15 minutes. Using $editorUrl for now: run this again later to switch."
+                }
+            }
+        }
+        if ($domainStatus -eq 'Ready') {
+            $editorUrl = "https://$domain"
+            $inviteHost = $domain
+            Write-Info "The editor is at $editorUrl"
+        }
+    }
+
+    # Custom domains attached to the app but no longer in the env file. Detaching is left to you.
+    if ($siteExists) {
+        $attached = Get-AzValue staticwebapp hostname list --name $app --resource-group $rg --query '[].name' -o tsv
+        foreach ($d in @($attached -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+            if ($d -eq $domain) { continue }
+            Write-Warn "$d is attached to $app but isn't AZURE_CUSTOM_DOMAIN. To detach it:"
+            Write-Warn "  az staticwebapp hostname delete --name $app --resource-group $rg --hostname $d --yes"
+        }
+    }
+
     # App settings: the whole list, replaced. Sent from a file, so no secret is on a command line.
     Write-Step 'App settings'
     $settings = [ordered]@{
@@ -401,14 +533,14 @@ function Invoke-Prime {
         Write-Would "invite $invitee ($provider) to the $role role"
     } else {
         $roles = Invoke-Az staticwebapp users list --name $app --resource-group $rg `
-            --query "[?userDetails=='$invitee'].roles" -o tsv
+            --query "[?userDetails=='$invitee' || displayName=='$invitee'].roles" -o tsv
         if (($roles -split '[,\s]+') -contains $role) {
             Write-Info "$invitee already has the $role role"
         } elseif ($DryRun) {
             Write-Would "invite $invitee ($provider) to the $role role"
         } else {
             $link = Invoke-Az staticwebapp users invite --name $app --resource-group $rg `
-                --authentication-provider $provider --user-details $invitee --roles $role --domain $hostName `
+                --authentication-provider $provider --user-details $invitee --roles $role --domain $inviteHost `
                 --invitation-expiration-in-hours 168 --query invitationUrl -o tsv
             Write-Info "Invited $invitee ($provider) to the $role role. Open this link, signed in as $invitee, within 7 days:"
             Write-Info "  $link"
@@ -445,6 +577,7 @@ function Invoke-Prime {
         Write-Info "Under Settings -> Environments, create $codeEnv, limited to the main branch."
         if (-not $DryRun) {
             Write-Info 'Then run "Deploy editor to Azure" from the Actions tab to deploy the code.'
+            if ($domain) { Write-Info "If RECIPEBOX_EDITOR_URL changed, also run the Pages workflow, so the site's Admin login link follows." }
             return
         }
     }
@@ -467,11 +600,23 @@ function Invoke-Prime {
         Write-Info "Created environment $codeEnv, limited to the main branch"
     }
 
+    $oldEditorUrl = Invoke-Native gh @('variable', 'get', 'RECIPEBOX_EDITOR_URL', '--repo', $repo) -AllowFail -Quiet
+    if ($script:NativeExit -ne 0) { $oldEditorUrl = '' }
     foreach ($entry in $variables.GetEnumerator()) {
         if (-not $entry.Value) { continue }
         Invoke-Native gh @('variable', 'set', $entry.Key, '--repo', $repo, '--body', $entry.Value) | Out-Null
     }
     Write-Info 'Set the repository variables.'
+
+    # The public site's Admin login link is built from RECIPEBOX_EDITOR_URL, so rebuild it on a change.
+    if ($editorUrl -and $editorUrl -ne $oldEditorUrl) {
+        $null = Invoke-Native gh @('workflow', 'run', 'pages.yml', '--repo', $repo, '--ref', 'main') -AllowFail -Quiet
+        if ($script:NativeExit -eq 0) {
+            Write-Info "The editor's address changed: started the Pages build, so the site's Admin login link follows."
+        } else {
+            Write-Warn "The editor's address changed. Run the Pages workflow from the Actions tab, so the site's Admin login link follows."
+        }
+    }
 
     if ($siteExists) {
         $null = Invoke-Native gh @('workflow', 'run', 'azure-editor.yml', '--repo', $repo, '--ref', 'main') -AllowFail -Quiet
@@ -481,6 +626,9 @@ function Invoke-Prime {
             Write-Warn "Couldn't start ""Deploy editor to Azure"". Push .github/workflows/ to main, then run it from the Actions tab."
         }
         Write-Step "Primed. Open $editorUrl/login/ once the code deploy finishes (Actions tab)."
+        if ($domain -and $inviteHost -eq $domain -and $oldEditorUrl -ne $editorUrl) {
+            Write-Info "New address: sign out and in again there. If it says your account isn't allowed, see docs/deploy.md, Troubleshooting."
+        }
     } else {
         Write-Step 'Primed, apart from the Static Web App: run again to deploy it.'
     }

@@ -144,6 +144,12 @@ GitHub Pages and Cloudflare Pages can't run the Python editor: they serve files,
 | Self-host the editor in the homelab and expose it to the internet | Possible, but it opens a path into the home network for a rarely used tool. |
 | **Public site on Pages + editor on Azure Static Web Apps Free (chosen)** | Visitors get the free, fast static site on the custom domain. The admin gets a free editor with HTTPS, using no App Service quota. |
 
+The editor can have its own domain, such as `edit.recipepicker.example.com` (`AZURE_CUSTOM_DOMAIN`; see [deploy.md](deploy.md#using-your-own-domain-for-the-editor)), so the `azurestaticapps.net` address doesn't show. Embedding the editor in the public site with an iframe was rejected instead:
+
+* GitHub's sign-in page refuses to load in a frame, so signing in would leave the frame anyway.
+* In a frame on another site, the sign-in cookie is a third-party cookie, which Safari and Firefox block by default.
+* The editor would have to allow framing by other sites, which exposes Publish and Delete to clickjacking.
+
 Static Web Apps sets its own constraints, which shaped the editor:
 
 * **No lasting disk**, and idle instances stop within 15 minutes. So drafts are kept on GitHub, and the working copy is rebuilt at every start.
@@ -156,7 +162,7 @@ The full list of limits is in [deploy.md](deploy.md#free-plan-limits).
 
 The halves are linked in only two places, both one-way:
 
-* **The public site links to the editor.** If `RECIPEBOX_EDITOR_URL` is set at build time, the public footer has an **Admin login** link to the hosted editor. It's an ordinary link; the public site doesn't know whether anyone is logged in.
+* **The public site links to the editor.** If `RECIPEBOX_EDITOR_URL` is set at build time, the public footer has an **Admin login** link to the hosted editor. The priming scripts rebuild the public site when that address changes, for example on moving to a custom domain. It's an ordinary link; the public site doesn't know whether anyone is logged in.
 * **The editor writes to the repository**, never to the public site. The public site only changes when the workflow rebuilds it.
 
 Because of this, the public site keeps working if the editor is down, asleep or deleted. The editor can also be moved to another host without touching the public site.
