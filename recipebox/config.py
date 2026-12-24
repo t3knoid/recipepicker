@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import tempfile
 from pathlib import Path
 
 DEFAULT_ENV_FILE = ".env"
@@ -91,6 +92,20 @@ def check_key_vault_references() -> None:
             f"Azure couldn't read {', '.join(bad)} from Key Vault, so the setting still holds the "
             "reference text. Check that each secret exists and that the app's managed identity has "
             "the Key Vault Secrets User role, then restart the app.")
+
+
+def working_copy_dir() -> str:
+    """The editor's recipes folder: RECIPEBOX_RECIPES, else recipes/ in the current folder.
+
+    The hosted editor (RECIPEBOX_GITHUB_REPO set) defaults to a temporary folder instead: its
+    working copy is rebuilt from GitHub on every start, which would replace a recipes/ folder in a
+    git clone, and serverless hosts only let it write to the temp folder anyway.
+    """
+    if os.environ.get("RECIPEBOX_RECIPES"):
+        return os.environ["RECIPEBOX_RECIPES"]
+    if os.environ.get("RECIPEBOX_GITHUB_REPO"):
+        return os.path.join(tempfile.gettempdir(), "recipebox", "recipes")
+    return "recipes"
 
 
 def min_password_length() -> int:

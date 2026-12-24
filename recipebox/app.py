@@ -22,7 +22,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import __version__
 from .auth import LOCAL_HOSTS, AuthConfig, EntraError, EntraLogin, LoginThrottle, safe_next
-from .config import check_key_vault_references, env_bool, env_int, load_env_file
+from .config import check_key_vault_references, env_bool, env_int, load_env_file, working_copy_dir
 from .models import RecipeIn, Source
 from .publish import PublishError, make_publisher
 from .render import STATIC, SiteConfig, make_env
@@ -66,7 +66,7 @@ target either the live API or the free static host.
 
 def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig | None = None,
                auth: AuthConfig | None = None, publisher=None) -> FastAPI:
-    recipes_dir = recipes_dir or os.environ.get("RECIPEBOX_RECIPES") or "recipes"
+    recipes_dir = recipes_dir or working_copy_dir()
     store = RecipeStore(recipes_dir)
     readonly = env_bool("RECIPEBOX_READONLY")
     cfg = config or SiteConfig(base_path="/", editable=not readonly)
@@ -519,7 +519,7 @@ def _err(e: Exception) -> str:
 def app_from_env() -> FastAPI:  # for `uvicorn recipebox.app:app_from_env --factory`
     load_env_file()  # again here: `serve --reload` runs the app in a fresh process
     check_key_vault_references()
-    app = create_app(Path(os.environ.get("RECIPEBOX_RECIPES") or "recipes"))
+    app = create_app(Path(working_copy_dir()))
     pub = app.state.publisher
     if hasattr(pub, "sync") and getattr(pub, "synced", None) is not None:
         # Hosted editor: build the working copy from GitHub (main, with the drafts on top) at every

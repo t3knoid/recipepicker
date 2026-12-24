@@ -1,7 +1,9 @@
 """The hosted-editor pieces: publishing through the GitHub API (against an in-memory fake of
 GitHub), the client address behind a proxy, and the static site's link to the editor."""
 import base64
+import io
 import json
+import tarfile
 import uuid
 
 import pytest
@@ -11,7 +13,7 @@ from recipebox import publish
 from recipebox.app import create_app
 from recipebox.auth import AuthConfig, EntraLogin
 from recipebox.build import build
-from recipebox.github_publish import GitHubError, GitHubPublisher, blob_sha
+from recipebox.github_publish import GitHubError, GitHubPublisher, _DropAuthOnRedirect, blob_sha
 from recipebox.publish import GitPublisher, PublishError, make_publisher
 from recipebox.render import SiteConfig
 from recipebox.storage import RecipeStore
@@ -32,6 +34,8 @@ class FakeGitHub:
         self.refs: dict[str, str] = {}
         self.calls: list[tuple[str, str]] = []
         self.race: set[str] = set()  # branches whose next ref update fails as if someone pushed first
+        self.archive_error: GitHubError | None = None   # make tarball downloads fail
+        self.archive_mangle = None                      # e.g. a line-ending conversion in the tarball
         self.refs["main"] = self._commit(self._tree({p: self._blob(d) for p, d in files.items()}), [], "init")
 
     @property
@@ -76,6 +80,24 @@ class FakeGitHub:
             else:
                 entries[p] = self._blob(d)
         self.refs[branch] = self._commit(self._tree(entries), [self.refs[branch]], message)
+
+    def archive(self, ref: str) -> bytes:
+        """GitHub's tarball of a commit: every file under one top folder."""
+        self.calls.append(("ARCHIVE", ref))
+        if self.archive_error:
+            raise self.archive_error
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+            top = f"me-recipes-{ref[:7]}/"
+            tf.addfile(_dir(top))
+            for p, sha in self.trees[self.commits[ref]["tree"]].items():
+                data = self.blobs[sha]
+                if self.archive_mangle:
+                    data = self.archive_mangle(data)
+                info = tarfile.TarInfo(top + p)
+                info.size = len(data)
+                tf.addfile(info, io.BytesIO(data))
+        return buf.getvalue()
 
     def request(self, method, path, body=None):
         self.calls.append((method, path))
@@ -122,6 +144,12 @@ class FakeGitHub:
             self.refs[branch] = body["sha"]
             return {"object": {"sha": body["sha"]}}
         raise AssertionError(f"unexpected call {method} {path}")
+
+
+def _dir(name: str) -> tarfile.TarInfo:
+    info = tarfile.TarInfo(name.rstrip("/"))
+    info.type = tarfile.DIRTYPE
+    return info
 
 
 def sample_files() -> dict[str, bytes]:
@@ -392,6 +420,67 @@ def test_publish_deletion_and_unrelated_github_change(gh):
     files = fake.files()
     assert "recipes/mystery-post.yaml" not in files and files["README.md"] == b"updated elsewhere"
     assert pub.changes() == []
+
+
+def blob_calls(fake) -> int:
+    return sum(1 for m, p in fake.calls if p.startswith("git/blobs/"))
+
+
+def test_fresh_start_loads_each_branch_as_one_tarball(gh, tmp_path):
+    pub, fake, store = gh
+    pub.sync()
+    edit(store, "peanut-noodles")
+    store.delete("mystery-post")
+    pub.save_drafts()
+
+    fresh_store = RecipeStore(tmp_path / "new-instance")
+    fresh = GitHubPublisher(fresh_store, fake)
+    fresh.archive_min = 1
+    fake.calls.clear()
+    fresh.sync()
+    archives = [ref for m, ref in fake.calls if m == "ARCHIVE"]
+    assert archives == [fake.ref, fake.refs["drafts"]]               # main, then the drafts on top
+    assert blob_calls(fake) == 1                                     # only drafts.json
+    assert (fresh_store.root / "peanut-noodles.yaml").read_bytes() == (store.root / "peanut-noodles.yaml").read_bytes()
+    assert sorted(p.name for p in fresh_store.root.glob("*.yaml")) == sorted(p.name for p in store.root.glob("*.yaml"))
+    assert fresh.changes() and all(c.saved for c in fresh.changes())
+
+
+def test_few_files_are_fetched_one_by_one(gh):
+    pub, fake, store = gh
+    pub.archive_min = 1
+    pub.sync()
+    fake.push({"recipes/peanut-noodles.yaml": fake.files()["recipes/peanut-noodles.yaml"] + b"# more\n"})
+    pub.archive_min = 8
+    fake.calls.clear()
+    assert pub.sync().downloaded == ["peanut-noodles"]
+    assert [m for m, _ in fake.calls if m == "ARCHIVE"] == [] and blob_calls(fake) == 1
+
+
+@pytest.mark.parametrize("problem", ["mangled", "error"])
+def test_tarball_problems_fall_back_to_single_files(gh, problem):
+    pub, fake, store = gh
+    pub.archive_min = 1
+    if problem == "mangled":                                         # e.g. eol=crlf in .gitattributes
+        fake.archive_mangle = lambda d: d.replace(b"\n", b"\r\n")
+    else:
+        fake.archive_error = GitHubError(502, "GitHub error 502")
+    pub.sync()
+    for p, data in sample_files().items():
+        assert (store.root / p.split("/")[-1]).read_bytes() == data   # GitHub's exact bytes
+    assert blob_calls(fake) == 5 and pub.changes() == []
+
+
+@pytest.mark.parametrize("new_url,keeps_token", [
+    ("https://codeload.github.com/me/recipes/legacy.tar.gz/abc?token=x", False),
+    ("https://api.github.com/repos/me/recipes/tarball/abc", True),
+])
+def test_tarball_redirect_doesnt_leak_the_token(new_url, keeps_token):
+    import urllib.request
+    req = urllib.request.Request("https://api.github.com/repos/me/recipes/tarball/main",
+                                 headers={"Authorization": "Bearer secret", "User-Agent": "x"})
+    new = _DropAuthOnRedirect().redirect_request(req, None, 302, "Found", {}, new_url)
+    assert new.has_header("Authorization") is keeps_token and new.has_header("User-agent")
 
 
 def test_info_and_make_publisher(tmp_path, monkeypatch):

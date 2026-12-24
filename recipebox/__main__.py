@@ -7,7 +7,8 @@ import os
 import sys
 from pathlib import Path
 
-from .config import ConfigError, env_file_path, load_env_file, min_password_length, set_env_values
+from .config import (ConfigError, env_file_path, load_env_file, min_password_length, set_env_values,
+                     working_copy_dir)
 
 
 def main(argv=None):
@@ -21,7 +22,8 @@ def _main(argv=None):
     load_env_file()  # .env in the current folder; real environment variables take priority
     p = argparse.ArgumentParser(prog="recipebox", description="YAML recipe site tools")
     p.add_argument("--recipes", default=None,
-                   help="folder of recipe YAML files (default: $RECIPEBOX_RECIPES or recipes)")
+                   help="folder of recipe YAML files (default: $RECIPEBOX_RECIPES or recipes; "
+                        "serve with $RECIPEBOX_GITHUB_REPO set: a temporary folder)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("serve", help="run the editor + API locally")
@@ -49,6 +51,7 @@ def _main(argv=None):
     g.add_argument("--collection")
 
     a = p.parse_args(argv)
+    a.explicit_recipes = a.recipes
     a.recipes = a.recipes or os.environ.get("RECIPEBOX_RECIPES") or "recipes"
 
     if a.cmd == "serve":
@@ -56,7 +59,7 @@ def _main(argv=None):
 
         from .auth import AuthConfig
         AuthConfig.from_env()  # report bad settings here, not as a uvicorn startup traceback
-        os.environ["RECIPEBOX_RECIPES"] = a.recipes
+        os.environ["RECIPEBOX_RECIPES"] = a.explicit_recipes or working_copy_dir()
         uvicorn.run("recipebox.app:app_from_env", factory=True, host=a.host, port=a.port, reload=a.reload)
 
     elif a.cmd == "build":

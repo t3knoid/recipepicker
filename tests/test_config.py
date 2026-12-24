@@ -6,7 +6,8 @@ from fastapi.testclient import TestClient
 from recipebox.__main__ import main
 from recipebox.app import create_app
 from recipebox.auth import AuthConfig, verify_password
-from recipebox.config import ConfigError, env_bool, env_int, load_env_file, min_password_length, set_env_values
+from recipebox.config import (ConfigError, env_bool, env_int, load_env_file, min_password_length, set_env_values,
+                              working_copy_dir)
 
 from test_recipebox import admin_auth
 
@@ -137,3 +138,23 @@ def test_unresolved_key_vault_reference_stops_the_app(tmp_path, monkeypatch):
         app_from_env()
     monkeypatch.setenv("RECIPEBOX_SECRET_KEY", "a-resolved-value")
     assert app_from_env().state.auth.secret_key == "a-resolved-value"
+
+
+def test_working_copy_dir(tmp_path, monkeypatch):
+    import tempfile
+    assert working_copy_dir() == "recipes"                          # local editor: the clone's folder
+    monkeypatch.setenv("RECIPEBOX_GITHUB_REPO", "me/recipes")       # hosted: rebuilt from GitHub, so temp
+    assert working_copy_dir() == os.path.join(tempfile.gettempdir(), "recipebox", "recipes")
+    monkeypatch.setenv("RECIPEBOX_RECIPES", str(tmp_path))          # an explicit folder always wins
+    assert working_copy_dir() == str(tmp_path)
+
+
+def test_serve_uses_the_working_copy_dir(monkeypatch):
+    import tempfile
+    import uvicorn
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: None)
+    monkeypatch.setenv("RECIPEBOX_GITHUB_REPO", "me/recipes")
+    main(["serve"])
+    assert os.environ["RECIPEBOX_RECIPES"] == os.path.join(tempfile.gettempdir(), "recipebox", "recipes")
+    main(["--recipes", "mine", "serve"])
+    assert os.environ["RECIPEBOX_RECIPES"] == "mine"

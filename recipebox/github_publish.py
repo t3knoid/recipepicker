@@ -19,7 +19,8 @@ Where an edit lives:
      as a single parentless commit without them: their draft history is squashed away.
 
 The working copy is rebuilt from GitHub on the first sync (main, with the drafts on top), so it can
-live in a temporary folder. Nothing is kept on the server that isn't also on GitHub, apart from
+live in a temporary folder: by default it does (config.working_copy_dir). A fresh start downloads
+each branch as one tarball. Nothing is kept on the server that isn't also on GitHub, apart from
 unsaved edits.
 
 Conflicts: a draft whose base no longer matches main (the recipe changed on GitHub since the edit
@@ -29,14 +30,17 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import os
+import tarfile
 import threading
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from .publish import Change, PublishError, PublishResult, RepoInfo, SyncResult, default_message
 from .storage import RecipeStore
@@ -45,6 +49,7 @@ API = "https://api.github.com"
 DRAFTS_FILE = "drafts.json"
 TIMEOUT = 30
 RETRIES = 3  # attempts at a ref update that lost a race
+MAX_ARCHIVE = 64 * 2**20  # refuse a repository tarball larger than this
 
 
 def blob_sha(data: bytes) -> str:
@@ -58,6 +63,21 @@ class GitHubError(PublishError):
         self.status = status
 
 
+class _DropAuthOnRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow redirects, but don't send the token to another host.
+
+    The tarball endpoint redirects to codeload.github.com with a short-lived link of its own."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and urlsplit(newurl).netloc != urlsplit(req.full_url).netloc:
+            new.remove_header("Authorization")
+        return new
+
+
+_opener = urllib.request.build_opener(_DropAuthOnRedirect)
+
+
 class GitHubAPI:
     """Just enough of the GitHub REST API, using the standard library."""
 
@@ -65,15 +85,25 @@ class GitHubAPI:
         self.repo, self.token, self.api = repo, token, api.rstrip("/")
 
     def request(self, method: str, path: str, body: dict | None = None) -> Any:
-        url = f"{self.api}/repos/{self.repo}/{path.lstrip('/')}"
         data = json.dumps(body).encode() if body is not None else None
+        raw = self._send(method, path, data, "application/vnd.github+json")
+        return json.loads(raw) if raw else None
+
+    def archive(self, ref: str) -> bytes:
+        """The repository at this commit, as a gzipped tarball: one request for every file."""
+        return self._send("GET", f"tarball/{ref}", None, "application/vnd.github+json", limit=MAX_ARCHIVE)
+
+    def _send(self, method: str, path: str, data: bytes | None, accept: str, limit: int | None = None) -> bytes:
+        url = f"{self.api}/repos/{self.repo}/{path.lstrip('/')}"
         req = urllib.request.Request(url, data=data, method=method, headers={
-            "Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {self.token}", "Accept": accept,
             "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "recipebox-editor",
             **({"Content-Type": "application/json"} if data else {})})
         try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
-                raw = resp.read()
+            with _opener.open(req, timeout=TIMEOUT) as resp:
+                raw = resp.read(limit + 1) if limit else resp.read()
+            if limit and len(raw) > limit:
+                raise GitHubError(0, f"The repository download is larger than {limit // 2**20} MB.")
         except urllib.error.HTTPError as e:
             try:
                 detail = json.loads(e.read() or b"{}").get("message", "")
@@ -82,7 +112,22 @@ class GitHubAPI:
             raise GitHubError(e.code, _explain(e.code, detail, self.repo)) from None
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             raise GitHubError(0, f"Couldn't reach GitHub: {getattr(e, 'reason', e)}") from None
-        return json.loads(raw) if raw else None
+        return raw
+
+
+def untar(archive: bytes, wanted: set[str]) -> dict[str, bytes]:
+    """The wanted files from a GitHub tarball, whose paths all start with one top folder.
+
+    Only reads members into memory: nothing is written using a name from the archive."""
+    out: dict[str, bytes] = {}
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tf:
+        for m in tf:
+            path = m.name.split("/", 1)[1] if "/" in m.name else ""
+            if m.isfile() and path in wanted:
+                f = tf.extractfile(m)
+                if f is not None:
+                    out[path] = f.read()
+    return out
 
 
 def _explain(status: int, detail: str, repo: str) -> str:
@@ -98,6 +143,7 @@ def _explain(status: int, detail: str, repo: str) -> str:
 
 class GitHubPublisher:
     drafts_enabled = True  # the app offers background draft saves and Discard
+    archive_min = 8        # fetch at least this many files as one tarball rather than one by one
 
     def __init__(self, store: RecipeStore, api: GitHubAPI, branch: str = "main", folder: str = "recipes",
                  drafts_branch: str = "drafts"):
@@ -172,6 +218,26 @@ class GitHubPublisher:
 
     def _download(self, sha: str) -> bytes:
         return base64.b64decode(self.api.request("GET", f"git/blobs/{sha}")["content"])
+
+    def _fetch(self, commit: str, wanted: dict[str, str]) -> dict[str, bytes]:
+        """{path: content} of these files ({path: blob SHA}) at this commit.
+
+        Many files come in one tarball request; each is checked against its blob SHA, so anything
+        the archive changed (e.g. line endings from .gitattributes) is downloaded on its own instead,
+        as are all of them if the tarball fails."""
+        out: dict[str, bytes] = {}
+        if len(wanted) >= self.archive_min:
+            try:
+                for path, data in untar(self.api.archive(commit), set(wanted)).items():
+                    if blob_sha(data) == wanted[path]:
+                        out[path] = data
+            except (GitHubError, tarfile.TarError, OSError, EOFError):
+                pass
+        rest = [(p, sha) for p, sha in wanted.items() if p not in out]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for (path, _), data in zip(rest, pool.map(lambda f: self._download(f[1]), rest)):
+                out[path] = data
+        return out
 
     def _read_main(self) -> tuple[str, str, dict[str, str]]:
         commit = self._ref(self.branch)
@@ -336,8 +402,8 @@ class GitHubPublisher:
         here: one that GitHub changed too is reported as a conflict.
         """
         with self._lock:
-            _, _, main = self._read_main()
-            _, _, drafts = self._read_drafts()
+            main_commit, _, main = self._read_main()
+            drafts_head, _, drafts = self._read_drafts()
             # A draft identical to main, or deleting what main no longer has, was published already
             # (e.g. the tidy-up after a publish failed): drop it.
             stale = {p for p, d in drafts.items() if d["sha"] == main.get(p)}
@@ -375,9 +441,12 @@ class GitHubPublisher:
                         res.conflicts.append(Path(path).stem)
                     if before:
                         known[path] = before
-            with ThreadPoolExecutor(max_workers=8) as pool:
-                for (path, _), data in zip(fetch, pool.map(lambda f: self._download(f[1]), fetch)):
-                    self._write(path, data)
+            from_drafts = {p: w for p, w in fetch if p in drafts and drafts[p]["sha"] == w}
+            from_main = {p: w for p, w in fetch if p not in from_drafts}
+            for commit, wanted in ((main_commit, from_main), (drafts_head, from_drafts)):
+                if wanted:
+                    for path, data in self._fetch(commit, wanted).items():
+                        self._write(path, data)
             self._main, self._drafts, self._known, self._synced = main, drafts, known, True
             self.store.generation += 1
             return res
