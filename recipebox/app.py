@@ -139,6 +139,8 @@ def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig 
 
     def require_token(authorization: str | None = Header(default=None)):
         if not api_token:
+            if auth.swa:  # on the internet: without a token, writes would be open to anyone
+                raise HTTPException(403, "The write API is off: set RECIPEBOX_API_TOKEN to use it")
             return
         expected = f"Bearer {api_token}"
         if not authorization or not secrets.compare_digest(authorization, expected):

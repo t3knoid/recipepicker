@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Primes Azure and GitHub for the Recipe Box editor: the one-time setup that needs your own
-# rights (Owner of the subscription, or of the resource group). Afterwards GitHub Actions
-# takes over, signing in with OpenID Connect and no stored password:
-#   .github/workflows/azure-infra.yml   deploys changes to infra/ (when AZURE_DEPLOY_INFRA=true)
-#   .github/workflows/azure-editor.yml  deploys the editor's code
+# Primes Azure and GitHub for the Recipe Box editor on Azure Static Web Apps: the setup that needs
+# your own rights (Owner of the subscription, or of the resource group). Afterwards
+# .github/workflows/azure-editor.yml deploys the editor's code on every push, signing in with
+# OpenID Connect and no stored password.
 #
 # Usage: infra/prime.sh [--env-file FILE] [--dry-run] [--yes] [--no-github]
 #   --env-file FILE  settings and secrets to use (default: .env.azure)
@@ -11,8 +10,9 @@
 #   --yes            deploy without asking after the preview
 #   --no-github      don't use the gh CLI; print the repository variables to set instead
 #
-# Safe to run again: it finds what exists and creates only what is missing. Each run also
-# deploys main.bicep with the secrets in the env file, which is how you change them.
+# Safe to run again: it finds what exists and creates only what is missing. Each run also sets
+# the editor's app settings from the env file, which is how you change a setting or a secret:
+# the env file must hold the GitHub token every time.
 # What it creates is listed in docs/deploy.md ("What priming creates"). infra/prime.ps1 (the
 # PowerShell version) and the Ansible role recipepicker_editor prime the same way: keep all
 # three in step.
@@ -23,7 +23,7 @@ DRY_RUN=false
 ASSUME_YES=false
 USE_GH=true
 
-usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
   case $1 in
@@ -60,6 +60,21 @@ confirm() {
   case $answer in [yY]*) return 0 ;; *) return 1 ;; esac
 }
 
+# A JSON string, for the app settings body.
+json_str() {
+  local s=$1
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\t'/\\t}
+  s=${s//$'\n'/\\n}
+  s=${s//$'\r'/\\r}
+  printf '"%s"' "$s"
+}
+
+TMP_FILES=()
+cleanup() { if [ ${#TMP_FILES[@]} -gt 0 ]; then rm -f "${TMP_FILES[@]}"; fi; }
+trap cleanup EXIT
+
 # ── Settings ─────────────────────────────────────────────────────────────────────────────
 
 [ -f "$ENV_FILE" ] || die "$ENV_FILE not found. Make it as in docs/deploy.md, step 2."
@@ -71,31 +86,47 @@ set -a
 . "$ENV_FILE"
 set +a
 
-[ -n "${AZURE_WEBAPP_NAME:-}" ] || die "Set AZURE_WEBAPP_NAME in $ENV_FILE."
+if [ -z "${AZURE_STATIC_WEB_APP:-}" ]; then
+  [ -z "${AZURE_WEBAPP_NAME:-}" ] ||
+    die "$ENV_FILE is from the App Service setup. Rename AZURE_WEBAPP_NAME to AZURE_STATIC_WEB_APP (docs/deploy.md, step 2)."
+  die "Set AZURE_STATIC_WEB_APP in $ENV_FILE."
+fi
 [[ ${RECIPEBOX_GITHUB_REPO:-} =~ ^[^/[:space:]]+/[^/[:space:]]+$ ]] ||
   die "Set RECIPEBOX_GITHUB_REPO in $ENV_FILE to owner/name."
+[ -n "${RECIPEBOX_GITHUB_TOKEN:-}" ] ||
+  die "Set RECIPEBOX_GITHUB_TOKEN in $ENV_FILE: every run sets the editor's settings from this file (docs/deploy.md, step 1)."
 
-APP=$AZURE_WEBAPP_NAME
+REGIONS="centralus eastus2 westus2 westeurope eastasia"   # must match main.bicep
+export AZURE_LOCATION=${AZURE_LOCATION:-eastus2}
+[[ " $REGIONS " == *" $AZURE_LOCATION "* ]] ||
+  die "AZURE_LOCATION is $AZURE_LOCATION, but Static Web Apps is only offered in ${REGIONS// /, }."
+
+PROVIDERS=()
+IFS=',' read -r -a _providers <<< "$(printf %s "${RECIPEBOX_AUTH_PROVIDERS:-github}" | tr '[:upper:]' '[:lower:]')"
+for p in "${_providers[@]}"; do
+  p=${p//[[:space:]]/}
+  [ -n "$p" ] || continue
+  case $p in github | aad) PROVIDERS+=("$p") ;; *) die "RECIPEBOX_AUTH_PROVIDERS can list github and aad, not $p." ;; esac
+done
+[ ${#PROVIDERS[@]} -gt 0 ] || PROVIDERS=(github)
+case ${PROVIDERS[0]} in github) PROVIDER=GitHub ;; aad) PROVIDER=AAD ;; esac   # az staticwebapp users names
+ROLE=${RECIPEBOX_ADMIN_ROLE:-admin}
+
+APP=$AZURE_STATIC_WEB_APP
 REPO=$RECIPEBOX_GITHUB_REPO
 RG=${AZURE_RESOURCE_GROUP:-rg-$APP}
-LOCATION=${AZURE_LOCATION:-eastus}
 DEPLOY_APP=${AZURE_DEPLOY_APP_NAME:-recipebox-deploy}
-INFRA_APP=${AZURE_INFRA_APP_NAME:-recipebox-infra}
 CODE_ENV=azure-editor     # must match .github/workflows/azure-editor.yml
-INFRA_ENV=azure-infra     # must match .github/workflows/azure-infra.yml
-EDITOR_URL=https://$APP.azurewebsites.net
 
-# Built-in role definition IDs (the same in every tenant). main.bicep assigns the first three;
-# the infrastructure identity may assign those and no others.
-KV_SECRETS_USER=4633458b-17de-408a-b874-0445c86b69e6
-KV_SECRETS_OFFICER=b86a8fe4-44ce-4948-aee5-eccb2c155cd7
-CONTRIBUTOR=b24988ac-6180-42a0-ab88-20f7382dd24c
-RBAC_ADMIN=f58310d9-a9f6-439a-9e8d-f62e7b41a168
-ASSIGNABLE="$KV_SECRETS_USER, $KV_SECRETS_OFFICER, $CONTRIBUTOR"
-RBAC_CONDITION="((!(ActionMatches{'Microsoft.Authorization/roleAssignments/write'})) OR \
-(@Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {$ASSIGNABLE})) AND \
-((!(ActionMatches{'Microsoft.Authorization/roleAssignments/delete'})) OR \
-(@Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {$ASSIGNABLE}))"
+# Settings from the App Service setup, which the Static Web Apps editor doesn't use.
+obsolete=()
+for name in AZURE_WEBAPP_NAME AZURE_APP_SERVICE_SKU AZURE_ADMIN_OBJECT_ID AZURE_DEPLOY_INFRA AZURE_INFRA_APP_NAME \
+  RECIPEBOX_SECRET_KEY RECIPEBOX_ADMIN_PASSWORD_HASH RECIPEBOX_PASSWORD_LOGIN RECIPEBOX_ENTRA_TENANT_ID \
+  RECIPEBOX_ENTRA_CLIENT_ID RECIPEBOX_ENTRA_CLIENT_SECRET RECIPEBOX_ENTRA_ADMINS; do
+  [ -z "${!name:-}" ] || obsolete+=("$name")
+done
+[ ${#obsolete[@]} -eq 0 ] ||
+  warn "Not used by the Static Web Apps editor, so ignored; remove them from $ENV_FILE: ${obsolete[*]}"
 
 $DRY_RUN && say "Dry run: nothing will be created or changed."
 
@@ -111,40 +142,6 @@ TENANT_ID=$(az account show --query tenantId -o tsv)
 SUBSCRIPTION_ID=$(az account show --query id -o tsv)
 info "Subscription $(az account show --query name -o tsv) ($SUBSCRIPTION_ID)"
 
-if [ -z "${AZURE_ADMIN_OBJECT_ID:-}" ]; then
-  AZURE_ADMIN_OBJECT_ID=$(az ad signed-in-user show --query id -o tsv 2>/dev/null) ||
-    die "Couldn't look up your Entra object ID. Sign in as a user with az login, or set AZURE_ADMIN_OBJECT_ID."
-fi
-info "You ($AZURE_ADMIN_OBJECT_ID) get Key Vault Secrets Officer on the vault."
-
-# ── Secrets ──────────────────────────────────────────────────────────────────────────────
-# Checked before anything is created. The first deploy needs every secret; later ones leave a
-# secret missing from the env file unchanged in Key Vault.
-
-say "Secrets in $(basename "$ENV_FILE")"
-VAULT=
-if az group show --name "$RG" -o none 2>/dev/null; then VAULT=$(az keyvault list --resource-group "$RG" --query "[0].name" -o tsv 2>/dev/null || true); fi
-
-missing=()
-for name in RECIPEBOX_SECRET_KEY RECIPEBOX_API_TOKEN RECIPEBOX_GITHUB_TOKEN; do
-  [ -n "${!name:-}" ] || missing+=("$name")
-done
-if [ "$(printf %s "${RECIPEBOX_PASSWORD_LOGIN:-true}" | tr '[:upper:]' '[:lower:]')" != false ] &&
-  [ -z "${RECIPEBOX_ADMIN_PASSWORD_HASH:-}" ]; then
-  missing+=(RECIPEBOX_ADMIN_PASSWORD_HASH)
-fi
-if [ -n "${RECIPEBOX_ENTRA_CLIENT_ID:-}" ] && [ -z "${RECIPEBOX_ENTRA_CLIENT_SECRET:-}" ]; then
-  missing+=(RECIPEBOX_ENTRA_CLIENT_SECRET)
-fi
-if [ ${#missing[@]} -gt 0 ]; then
-  if [ -z "$VAULT" ]; then
-    die "Set ${missing[*]} in $ENV_FILE: the first deploy needs them (docs/deploy.md, steps 1 and 2)."
-  fi
-  info "Not in $ENV_FILE, so left unchanged in Key Vault $VAULT: ${missing[*]}"
-fi
-
-[ ${#missing[@]} -gt 0 ] || info "All set"
-
 # ── Resource group ───────────────────────────────────────────────────────────────────────
 
 say "Resource group $RG"
@@ -152,119 +149,73 @@ if az group show --name "$RG" -o none 2>/dev/null; then
   info "Exists"
   RG_EXISTS=true
 elif $DRY_RUN; then
-  would "create it in $LOCATION"
+  would "create it in $AZURE_LOCATION"
   RG_EXISTS=false
 else
-  az group create --name "$RG" --location "$LOCATION" -o none
-  info "Created in $LOCATION"
+  az group create --name "$RG" --location "$AZURE_LOCATION" -o none
+  info "Created in $AZURE_LOCATION"
   RG_EXISTS=true
 fi
-RG_ID=/subscriptions/$SUBSCRIPTION_ID/resourceGroups/$RG
 
-# ── Deploy identities ────────────────────────────────────────────────────────────────────
+# ── Code deploy identity ─────────────────────────────────────────────────────────────────
 # An app registration whose federated credential trusts GitHub's tokens for workflow runs in
-# one environment of the repository. No secret: see docs/deploy.md.
+# the azure-editor environment. No secret: see docs/deploy.md.
 
-# ensure_identity NAME ENVIRONMENT: sets ID_CLIENT and ID_OBJECT (empty in a dry run when new).
-ensure_identity() {
-  local name=$1 env=$2 subject current params
-  subject="repo:$REPO:environment:$env"
-  params=$(printf '{"name": "github-%s", "issuer": "https://token.actions.githubusercontent.com", "subject": "%s", "audiences": ["api://AzureADTokenExchange"]}' \
-    "$env" "$subject")
-  ID_CLIENT=$(az ad app list --filter "displayName eq '$name'" --query "[0].appId" -o tsv)
-  ID_OBJECT=
-  if [ -z "$ID_CLIENT" ]; then
-    if $DRY_RUN; then
-      would "create app registration $name, its service principal and a federated credential for $subject"
-      return
-    fi
-    ID_CLIENT=$(az ad app create --display-name "$name" --sign-in-audience AzureADMyOrg --query appId -o tsv)
-    info "Created app registration $name ($ID_CLIENT)"
+say "Code deploy identity (environment $CODE_ENV)"
+SUBJECT="repo:$REPO:environment:$CODE_ENV"
+PARAMS=$(printf '{"name": "github-%s", "issuer": "https://token.actions.githubusercontent.com", "subject": "%s", "audiences": ["api://AzureADTokenExchange"]}' \
+  "$CODE_ENV" "$SUBJECT")
+DEPLOY_CLIENT_ID=$(az ad app list --filter "displayName eq '$DEPLOY_APP'" --query "[0].appId" -o tsv)
+DEPLOY_OBJECT_ID=
+if [ -z "$DEPLOY_CLIENT_ID" ]; then
+  if $DRY_RUN; then
+    would "create app registration $DEPLOY_APP, its service principal and a federated credential for $SUBJECT"
   else
-    info "App registration $name exists ($ID_CLIENT)"
+    DEPLOY_CLIENT_ID=$(az ad app create --display-name "$DEPLOY_APP" --sign-in-audience AzureADMyOrg --query appId -o tsv)
+    info "Created app registration $DEPLOY_APP ($DEPLOY_CLIENT_ID)"
   fi
-
-  ID_OBJECT=$(az ad sp show --id "$ID_CLIENT" --query id -o tsv 2>/dev/null || true)
-  if [ -z "$ID_OBJECT" ]; then
+else
+  info "App registration $DEPLOY_APP exists ($DEPLOY_CLIENT_ID)"
+fi
+if [ -n "$DEPLOY_CLIENT_ID" ]; then
+  DEPLOY_OBJECT_ID=$(az ad sp show --id "$DEPLOY_CLIENT_ID" --query id -o tsv 2>/dev/null || true)
+  if [ -z "$DEPLOY_OBJECT_ID" ]; then
     if $DRY_RUN; then
       would "create its service principal"
     else
-      ID_OBJECT=$(retry az ad sp create --id "$ID_CLIENT" --query id -o tsv)
+      DEPLOY_OBJECT_ID=$(retry az ad sp create --id "$DEPLOY_CLIENT_ID" --query id -o tsv)
       info "Created its service principal"
     fi
   fi
-
-  current=$(az ad app federated-credential list --id "$ID_CLIENT" \
-    --query "[?name=='github-$env'] | [0].subject" -o tsv)
+  current=$(az ad app federated-credential list --id "$DEPLOY_CLIENT_ID" \
+    --query "[?name=='github-$CODE_ENV'] | [0].subject" -o tsv)
   if [ -z "$current" ]; then
     if $DRY_RUN; then
-      would "add a federated credential for $subject"
+      would "add a federated credential for $SUBJECT"
     else
-      retry az ad app federated-credential create --id "$ID_CLIENT" --parameters "$params" -o none
-      info "Added a federated credential for $subject"
+      retry az ad app federated-credential create --id "$DEPLOY_CLIENT_ID" --parameters "$PARAMS" -o none
+      info "Added a federated credential for $SUBJECT"
     fi
-  elif [ "$current" != "$subject" ]; then
+  elif [ "$current" != "$SUBJECT" ]; then
     if $DRY_RUN; then
-      would "change its federated credential from $current to $subject"
+      would "change its federated credential from $current to $SUBJECT"
     else
-      az ad app federated-credential update --id "$ID_CLIENT" \
-        --federated-credential-id "github-$env" --parameters "$params" -o none
-      info "Changed its federated credential to $subject"
+      az ad app federated-credential update --id "$DEPLOY_CLIENT_ID" \
+        --federated-credential-id "github-$CODE_ENV" --parameters "$PARAMS" -o none
+      info "Changed its federated credential to $SUBJECT"
     fi
   else
-    info "Federated credential trusts $subject"
+    info "Federated credential trusts $SUBJECT"
   fi
-}
-
-say "Code deploy identity (environment $CODE_ENV)"
-ensure_identity "$DEPLOY_APP" "$CODE_ENV"
-DEPLOY_CLIENT_ID=$ID_CLIENT
-DEPLOY_OBJECT_ID=$ID_OBJECT
-info "main.bicep gives it Contributor on the web app only."
-
-say "Infrastructure deploy identity (environment $INFRA_ENV)"
-ensure_identity "$INFRA_APP" "$INFRA_ENV"
-INFRA_CLIENT_ID=$ID_CLIENT
-INFRA_OBJECT_ID=$ID_OBJECT
-
-# has_role ROLE_ID: whether the infrastructure identity holds the role on the resource group.
-has_role() {
-  [ -n "$INFRA_OBJECT_ID" ] && $RG_EXISTS || return 1
-  [ "$(az role assignment list --assignee "$INFRA_OBJECT_ID" --role "$1" --scope "$RG_ID" \
-    --query "length(@)" -o tsv)" != 0 ]
-}
-
-# Contributor deploys the resources; Role Based Access Control Administrator, limited by a
-# condition to the roles main.bicep assigns, lets it make those role assignments.
-if has_role "$CONTRIBUTOR"; then
-  info "Has Contributor on $RG"
-elif $DRY_RUN; then
-  would "grant it Contributor on $RG"
-else
-  retry az role assignment create --assignee-object-id "$INFRA_OBJECT_ID" \
-    --assignee-principal-type ServicePrincipal --role "$CONTRIBUTOR" --scope "$RG_ID" -o none
-  info "Granted Contributor on $RG"
 fi
+info "main.bicep gives it Contributor on the Static Web App only."
 
-if has_role "$RBAC_ADMIN"; then
-  info "Has Role Based Access Control Administrator on $RG"
-elif $DRY_RUN; then
-  would "grant it Role Based Access Control Administrator on $RG, limited to the roles main.bicep assigns"
-else
-  retry az role assignment create --assignee-object-id "$INFRA_OBJECT_ID" \
-    --assignee-principal-type ServicePrincipal --role "$RBAC_ADMIN" --scope "$RG_ID" \
-    --condition "$RBAC_CONDITION" --condition-version 2.0 \
-    --description "Recipe Box: may assign only the roles infra/main.bicep uses" -o none
-  info "Granted Role Based Access Control Administrator on $RG, limited to the roles main.bicep assigns"
-fi
+# ── The Static Web App ───────────────────────────────────────────────────────────────────
 
-# ── First deploy, with the secrets ───────────────────────────────────────────────────────
-# Key Vault doesn't exist until main.bicep runs, and the app won't start without its secrets,
-# so priming deploys once with them. They go from this machine to Key Vault, never to GitHub.
-
-say "Azure resources (infra/main.bicep)"
-export AZURE_DEPLOY_OBJECT_ID=$DEPLOY_OBJECT_ID AZURE_ADMIN_OBJECT_ID
-DEPLOYED=false
+say "Static Web App $APP (infra/main.bicep)"
+export AZURE_STATIC_WEB_APP AZURE_DEPLOY_OBJECT_ID=$DEPLOY_OBJECT_ID
+SITE_EXISTS=false
+if $RG_EXISTS && az staticwebapp show --name "$APP" --resource-group "$RG" -o none 2>/dev/null; then SITE_EXISTS=true; fi
 if ! $RG_EXISTS; then
   would "deploy infra/main.bicep to the new resource group (no preview: it doesn't exist yet)"
 else
@@ -272,14 +223,79 @@ else
   if $DRY_RUN; then
     would "deploy the changes above"
   elif confirm "Deploy these changes?"; then
-    az deployment group create --resource-group "$RG" --name main \
-      --parameters infra/main.bicepparam -o none
-    # The app caches Key Vault values: a restart makes it read changed secrets.
-    az webapp restart --resource-group "$RG" --name "$APP" -o none
-    info "Deployed and restarted. The editor will be at $EDITOR_URL"
-    DEPLOYED=true
+    az deployment group create --resource-group "$RG" --name main --parameters infra/main.bicepparam -o none
+    info "Deployed"
+    SITE_EXISTS=true
   else
     info "Skipped the deploy."
+  fi
+fi
+HOST_NAME= SITE_ID= EDITOR_URL=
+if $SITE_EXISTS; then
+  HOST_NAME=$(az staticwebapp show --name "$APP" --resource-group "$RG" --query defaultHostname -o tsv)
+  SITE_ID=$(az staticwebapp show --name "$APP" --resource-group "$RG" --query id -o tsv)
+  EDITOR_URL=https://$HOST_NAME
+  info "The editor is at $EDITOR_URL"
+fi
+
+# ── App settings ─────────────────────────────────────────────────────────────────────────
+# The whole list, replaced. Sent from a file, so no secret is on a command line.
+
+say "App settings"
+SETTINGS=("RECIPEBOX_AUTH=swa" "RECIPEBOX_GITHUB_REPO=$REPO" "RECIPEBOX_GITHUB_TOKEN=$RECIPEBOX_GITHUB_TOKEN")
+[ -z "$EDITOR_URL" ] || SETTINGS+=("RECIPEBOX_BASE_URL=$EDITOR_URL")
+for name in RECIPEBOX_TITLE RECIPEBOX_AUTH_PROVIDERS RECIPEBOX_ADMIN_ROLE RECIPEBOX_GITHUB_BRANCH \
+  RECIPEBOX_GITHUB_DRAFTS_BRANCH RECIPEBOX_GITHUB_PATH RECIPEBOX_API_TOKEN; do
+  [ -z "${!name:-}" ] || SETTINGS+=("$name=${!name}")
+done
+[ -n "${RECIPEBOX_API_TOKEN:-}" ] || info "No RECIPEBOX_API_TOKEN: the REST API stays read-only."
+NAMES=$(for pair in "${SETTINGS[@]}"; do printf '%s\n' "${pair%%=*}"; done | sort | tr '\n' ' ')
+if ! $SITE_EXISTS; then
+  would "set $NAMES"
+elif $DRY_RUN; then
+  would "replace the app settings with $NAMES"
+else
+  BODY=$(umask 077 && mktemp)
+  TMP_FILES+=("$BODY")
+  {
+    printf '{"properties": {'
+    sep=
+    for pair in "${SETTINGS[@]}"; do
+      printf '%s%s: %s' "$sep" "$(json_str "${pair%%=*}")" "$(json_str "${pair#*=}")"
+      sep=', '
+    done
+    printf '}}\n'
+  } > "$BODY"
+  az rest --method put --url "https://management.azure.com$SITE_ID/config/appsettings?api-version=2024-04-01" \
+    --body "@$BODY" -o none
+  info "Set $NAMES"
+fi
+
+# ── Who may edit ─────────────────────────────────────────────────────────────────────────
+# The admin role, by invitation. Nobody has it until they accept.
+
+say "Editor admin (role $ROLE)"
+INVITEE=${AZURE_ADMIN_INVITE:-}
+if [ -z "$INVITEE" ] && [ "${PROVIDERS[0]}" = github ] && command -v gh >/dev/null; then
+  INVITEE=$(gh api user --jq .login 2>/dev/null || true)
+fi
+if [ -z "$INVITEE" ]; then
+  warn "Set AZURE_ADMIN_INVITE to your $PROVIDER user name (an email address for aad) to be invited as the editor's admin."
+elif ! $SITE_EXISTS; then
+  would "invite $INVITEE ($PROVIDER) to the $ROLE role"
+else
+  roles=$(az staticwebapp users list --name "$APP" --resource-group "$RG" \
+    --query "[?userDetails=='$INVITEE'].roles" -o tsv)
+  if [[ ",${roles//[[:space:]]/}," == *",$ROLE,"* ]]; then
+    info "$INVITEE already has the $ROLE role"
+  elif $DRY_RUN; then
+    would "invite $INVITEE ($PROVIDER) to the $ROLE role"
+  else
+    link=$(az staticwebapp users invite --name "$APP" --resource-group "$RG" \
+      --authentication-provider "$PROVIDER" --user-details "$INVITEE" --roles "$ROLE" --domain "$HOST_NAME" \
+      --invitation-expiration-in-hours 168 --query invitationUrl -o tsv)
+    info "Invited $INVITEE ($PROVIDER) to the $ROLE role. Open this link, signed in as $INVITEE, within 7 days:"
+    info "  $link"
   fi
 fi
 
@@ -287,22 +303,14 @@ fi
 
 say "GitHub repository $REPO"
 VARIABLES=(
-  "AZURE_WEBAPP_NAME=$APP"
+  "AZURE_STATIC_WEB_APP=$APP"
   "AZURE_RESOURCE_GROUP=$RG"
   "AZURE_TENANT_ID=$TENANT_ID"
   "AZURE_SUBSCRIPTION_ID=$SUBSCRIPTION_ID"
   "AZURE_CLIENT_ID=$DEPLOY_CLIENT_ID"
-  "AZURE_INFRA_CLIENT_ID=$INFRA_CLIENT_ID"
-  "AZURE_DEPLOY_OBJECT_ID=$DEPLOY_OBJECT_ID"
-  "AZURE_ADMIN_OBJECT_ID=$AZURE_ADMIN_OBJECT_ID"
-  "AZURE_DEPLOY_INFRA=${AZURE_DEPLOY_INFRA:-true}"
   "RECIPEBOX_EDITOR_URL=$EDITOR_URL"
+  "RECIPEBOX_AUTH_PROVIDERS=${RECIPEBOX_AUTH_PROVIDERS:-}"   # the workflow builds the sign-in config
 )
-# Settings main.bicepparam reads, so the workflow deploys what this script deployed.
-for name in RECIPEBOX_TITLE AZURE_APP_SERVICE_SKU RECIPEBOX_PASSWORD_LOGIN \
-  RECIPEBOX_ENTRA_TENANT_ID RECIPEBOX_ENTRA_CLIENT_ID RECIPEBOX_ENTRA_ADMINS; do
-  if [ -n "${!name:-}" ]; then VARIABLES+=("$name=${!name}"); fi
-done
 
 if $USE_GH && ! { command -v gh >/dev/null && gh auth status >/dev/null 2>&1; }; then
   warn "The gh CLI isn't installed or signed in, so the variables are printed instead."
@@ -314,7 +322,7 @@ if ! $USE_GH || $DRY_RUN; then
   for pair in "${VARIABLES[@]}"; do
     if [ -n "${pair#*=}" ]; then info "  $pair"; fi
   done
-  info "Under Settings → Environments, create $CODE_ENV and $INFRA_ENV, each limited to the main branch."
+  info "Under Settings → Environments, create $CODE_ENV, limited to the main branch."
   if ! $DRY_RUN; then
     info "Then run \"Deploy editor to Azure\" from the Actions tab to deploy the code."
     exit 0
@@ -326,20 +334,18 @@ if $DRY_RUN; then
   exit 0
 fi
 
-# Environments are created once, limited to main. An existing one is left alone, so protection
-# rules you added, such as required reviewers, stay.
-for env in "$CODE_ENV" "$INFRA_ENV"; do
-  if gh api "repos/$REPO/environments/$env" --silent 2>/dev/null; then
-    info "Environment $env exists"
-  else
-    gh api --method PUT "repos/$REPO/environments/$env" --silent --input - <<'JSON'
+# The environment is created once, limited to main. An existing one is left alone, so
+# protection rules you added, such as required reviewers, stay.
+if gh api "repos/$REPO/environments/$CODE_ENV" --silent 2>/dev/null; then
+  info "Environment $CODE_ENV exists"
+else
+  gh api --method PUT "repos/$REPO/environments/$CODE_ENV" --silent --input - <<'JSON'
 {"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
 JSON
-    gh api --method POST "repos/$REPO/environments/$env/deployment-branch-policies" \
-      -f name=main -f type=branch --silent
-    info "Created environment $env, limited to the main branch"
-  fi
-done
+  gh api --method POST "repos/$REPO/environments/$CODE_ENV/deployment-branch-policies" \
+    -f name=main -f type=branch --silent
+  info "Created environment $CODE_ENV, limited to the main branch"
+fi
 
 for pair in "${VARIABLES[@]}"; do
   [ -n "${pair#*=}" ] || continue
@@ -347,12 +353,13 @@ for pair in "${VARIABLES[@]}"; do
 done
 info "Set the repository variables."
 
-if $DEPLOYED; then
+if $SITE_EXISTS; then
   if gh workflow run azure-editor.yml --repo "$REPO" --ref main 2>/dev/null; then
     info "Started the \"Deploy editor to Azure\" workflow to deploy the code."
   else
     warn "Couldn't start \"Deploy editor to Azure\". Push .github/workflows/ to main, then run it from the Actions tab."
   fi
+  say "Primed. Open $EDITOR_URL/login/ once the code deploy finishes (Actions tab)."
+else
+  say "Primed, apart from the Static Web App: run again to deploy it."
 fi
-
-say "Primed. Open $EDITOR_URL/login/ once the code deploy finishes (Actions tab)."

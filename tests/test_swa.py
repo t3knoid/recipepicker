@@ -127,6 +127,15 @@ def test_api_token_calls_skip_the_cross_site_check(tmp_path, monkeypatch):
     assert c.get("/api/v1/recipes").status_code == 200              # reads are never checked
 
 
+def test_write_api_is_off_without_a_token(tmp_path, monkeypatch):
+    monkeypatch.delenv("RECIPEBOX_API_TOKEN", raising=False)
+    c = TestClient(create_app(tmp_path, auth=AuthConfig(mode="swa")))
+    body = {"title": "Ube Halaya", "ingredients": [{"items": ["yam"]}]}
+    r = c.post("/api/v1/recipes", json=body, headers={"origin": "http://testserver"})   # Origin is easy to fake
+    assert r.status_code == 403 and "RECIPEBOX_API_TOKEN" in r.json()["detail"]
+    assert c.delete("/api/v1/recipes/x", headers=SAME).status_code == 403
+
+
 def test_app_mode_keeps_its_own_login(tmp_path):
     from test_recipebox import ADMIN_PW, admin_auth
     c = TestClient(create_app(tmp_path, auth=admin_auth()))
