@@ -11,7 +11,8 @@ How a request gets to the app:
 
 `python -m recipebox swa-bundle` builds what gets deployed:
 
-  dist/site/   static content: /static/* and staticwebapp.config.json
+  dist/site/   static content: /static/*, staticwebapp.config.json, and an index.html that
+               Static Web Apps requires but never serves (the rewrite takes "/" first)
   dist/api/    the Function app: host.json, editor/ (the Function), the recipebox package and
                python_packages/ (Linux wheels for the Function's Python: Static Web Apps doesn't
                install requirements.txt for a prebuilt Function)
@@ -112,6 +113,12 @@ def host_json() -> dict:
             "logging": {"logLevel": {"default": "Warning", "Function": "Information"}}}
 
 
+PLACEHOLDER_INDEX = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Recipe Box editor</title></head>
+<body><p>The editor didn't start. Reload the page in a minute.</p></body></html>
+"""
+
+
 def static_web_app_config(providers: list[str]) -> dict:
     """Routes: /static/* served as files, everything else rewritten to the Function. Sign-in
     providers that aren't offered are switched off. Access itself is checked by the app."""
@@ -146,6 +153,9 @@ def bundle(out: str | Path, requirements: str | Path = "requirements.txt", provi
         if d.exists():
             shutil.rmtree(d)
     shutil.copytree(PKG / "static", site / "static")
+    # Static Web Apps refuses a deploy without index.html. The "/*" rewrite sends "/" to the
+    # Function, so this page is never served; it's only there to satisfy the check.
+    (site / "index.html").write_text(PLACEHOLDER_INDEX, encoding="utf-8")
     (site / "staticwebapp.config.json").write_text(json.dumps(static_web_app_config(providers), indent=2) + "\n",
                                                    encoding="utf-8")
 

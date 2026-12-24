@@ -213,6 +213,7 @@ def test_bundle(tmp_path):
     site, api = tmp_path / "dist" / "site", tmp_path / "dist" / "api"
     assert res["requirements"] == ["fastapi>=0.110", "jinja2>=3.1"]
     assert (site / "static" / "style.css").exists() and (site / "static" / "app.js").exists()
+    assert (site / "index.html").read_text(encoding="utf-8").startswith("<!DOCTYPE html>")  # deploys need one
 
     cfg = json.loads((site / "staticwebapp.config.json").read_text(encoding="utf-8"))
     assert cfg["platform"]["apiRuntime"] == "python:3.11"
