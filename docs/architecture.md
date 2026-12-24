@@ -204,6 +204,7 @@ The same package produces both halves:
 
 ```
 recipebox/
+  __main__.py        command line: serve, build, hash-password, swa-bundle, import-text, …
   app.py             FastAPI: pages, editor, REST + static-compatible JSON
   auth.py            admin login: password (scrypt), Microsoft Entra ID (OIDC via msal), or
                      Static Web Apps sign-in (x-ms-client-principal)
@@ -217,6 +218,9 @@ recipebox/
   scaling.py         quantity parsing and scaling
   search.py          ranked search (mirrored in static/app.js)
   site.py            page contexts + API shapes shared by app and build
+  render.py          Jinja environment and filters shared by app and build
+  sanitize.py        allow-list cleaning of the editor's HTML (nh3)
+  text.py            small text helpers: slugs, HTML to plain text
   importers/         llm.py, instagram.py
   templates/         Jinja2 (shared by live + static)
   static/            css, app.js (scaler + search), editor.js, vendor/quill (BSD-3)

@@ -108,7 +108,7 @@ Setting it up takes one run of a script: [`infra/prime.sh`](../infra/prime.sh) f
 
 | Who | When | What |
 | --- | --- | --- |
-| You, with the priming script | Once, then whenever you change a setting or the GitHub token, or change `infra/` | The parts that need your own rights: the resource group, the deploy identity for GitHub Actions, the Static Web App, its settings, your admin invitation and the GitHub settings. |
+| You, with the priming script | Once, then whenever you change a setting or the GitHub token, or change `infra/` | The parts that need your own rights: the resource group, the deploy identity for GitHub Actions, the Static Web App, its settings, your custom domain if you set one, your admin invitation and the GitHub settings. |
 | `.github/workflows/azure-editor.yml` | Each push to `main` that changes the code | Tests the app on Python 3.11, builds the bundle (`python -m recipebox swa-bundle`) and deploys it. |
 
 You'll need:
@@ -177,7 +177,7 @@ If PowerShell refuses to run scripts, use `powershell -ExecutionPolicy Bypass -F
 
 The script finds what already exists and creates only what's missing, so you can run it again at any time. Before deploying, it shows Azure's `what-if` list of changes and asks you to confirm. Pass `--yes` to skip the question, or `--no-github` to set up GitHub by hand.
 
-Near the end it prints an **invitation link**. Open it within 7 days, signed in to GitHub as the invited user, and accept: that gives you the `admin` role. When the script finishes, the code deploy starts in the **Actions** tab. Once it has finished, run **Publish recipes** once so the public site gets its **Admin login** link.
+Near the end it prints an **invitation link**. Open it within 7 days, signed in to GitHub as the invited user, and accept: that gives you the `admin` role. When the script finishes, the code deploy starts in the **Actions** tab. Whenever the editor's address changes, including on the first run, the script also starts **Publish recipes**, so the public site gets its **Admin login** link. Without `gh`, run both workflows from the **Actions** tab yourself.
 
 #### What priming creates
 
@@ -289,7 +289,7 @@ The portal changes its labels from time to time. If a button has moved, look for
 ```bash
 az login
 set -a; . ./.env.azure; set +a                 # load .env.azure into this shell
-APP=$AZURE_STATIC_WEB_APP; REPO=$RECIPEBOX_GITHUB_REPO; RG=rg-$APP
+APP=$AZURE_STATIC_WEB_APP; REPO=$RECIPEBOX_GITHUB_REPO; RG=${AZURE_RESOURCE_GROUP:-rg-$APP}
 TENANT_ID=$(az account show --query tenantId -o tsv)
 SUBSCRIPTION_ID=$(az account show --query id -o tsv)
 echo "tenant $TENANT_ID, subscription $SUBSCRIPTION_ID"
@@ -388,6 +388,8 @@ echo "https://$HOST"
 ```bash
 SITE_ID=$(az staticwebapp show --name $APP --resource-group $RG --query id -o tsv)
 export HOST                                    # the snippet below reads it from the environment
+# The public site: from .env.azure, or else your GitHub Pages address, as https
+export RECIPEBOX_PUBLIC_URL=${RECIPEBOX_PUBLIC_URL:-$(gh api repos/$REPO/pages --jq .html_url | sed 's#^http://#https://#; s#/$##')}
 BODY=$(umask 077 && mktemp)
 python - "$BODY" <<'PY'
 import json, os, sys

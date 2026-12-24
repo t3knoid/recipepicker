@@ -118,8 +118,8 @@
 })();
 
 // ---------- hosted editor: save unsaved edits as a draft on GitHub ----------
-// The server marks the page when edits are only on this server. A few seconds later (so a burst
-// of saves makes one commit) the page asks the server to commit them to the drafts branch. The
+// The server marks the page when edits are only on this server. A few seconds later, or at once
+// if the page is left first, the page asks the server to commit them to the drafts branch. The
 // commit runs inside that request, so a serverless host keeps the instance alive until it's done.
 (function () {
   const el = document.querySelector("[data-draft-status]");
