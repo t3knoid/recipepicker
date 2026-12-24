@@ -192,11 +192,6 @@ function Import-EnvFile([string]$Path) {
 
 # --- Priming -----------------------------------------------------------------------------
 
-# Settings from the App Service setup, which the Static Web Apps editor doesn't use.
-$ObsoleteSettings = 'AZURE_WEBAPP_NAME', 'AZURE_APP_SERVICE_SKU', 'AZURE_ADMIN_OBJECT_ID', 'AZURE_DEPLOY_INFRA',
-    'AZURE_INFRA_APP_NAME', 'RECIPEBOX_SECRET_KEY', 'RECIPEBOX_ADMIN_PASSWORD_HASH', 'RECIPEBOX_PASSWORD_LOGIN',
-    'RECIPEBOX_ENTRA_TENANT_ID', 'RECIPEBOX_ENTRA_CLIENT_ID', 'RECIPEBOX_ENTRA_CLIENT_SECRET', 'RECIPEBOX_ENTRA_ADMINS'
-
 # Optional settings passed to the editor as they are, when set in the env file.
 $PassedSettings = 'RECIPEBOX_TITLE', 'RECIPEBOX_AUTH_PROVIDERS', 'RECIPEBOX_ADMIN_ROLE', 'RECIPEBOX_GITHUB_BRANCH',
     'RECIPEBOX_GITHUB_DRAFTS_BRANCH', 'RECIPEBOX_GITHUB_PATH', 'RECIPEBOX_API_TOKEN'
@@ -218,7 +213,7 @@ function Invoke-Prime {
     $app = Get-Setting AZURE_STATIC_WEB_APP
     if (-not $app) {
         if (Get-Setting AZURE_WEBAPP_NAME) {
-            Stop-Prime "$envPath is from the App Service setup. Rename AZURE_WEBAPP_NAME to AZURE_STATIC_WEB_APP (docs/deploy.md, step 2)."
+            Stop-Prime "$envPath uses the old name AZURE_WEBAPP_NAME. Rename AZURE_WEBAPP_NAME to AZURE_STATIC_WEB_APP (docs/deploy.md, step 2)."
         }
         Stop-Prime "Set AZURE_STATIC_WEB_APP in $envPath."
     }
@@ -256,10 +251,6 @@ function Invoke-Prime {
     $deployApp = Get-Setting AZURE_DEPLOY_APP_NAME 'recipebox-deploy'
     $codeEnv = 'azure-editor'     # must match .github/workflows/azure-editor.yml
 
-    $obsolete = @($ObsoleteSettings | Where-Object { Get-Setting $_ })
-    if ($obsolete.Count -gt 0) {
-        Write-Warn "Not used by the Static Web Apps editor, so ignored; remove them from ${envPath}: $($obsolete -join ' ')"
-    }
 
     if ($DryRun) { Write-Step 'Dry run: nothing will be created or changed.' }
 

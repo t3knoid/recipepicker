@@ -153,7 +153,7 @@ The Static Web App's name only has to be unique in your resource group: Azure ad
 | `RECIPEBOX_API_TOKEN` | none | Turns on the REST API's write endpoints, for scripts. Without it, the hosted API is read-only. Make one with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. |
 | `RECIPEBOX_GITHUB_BRANCH`, `RECIPEBOX_GITHUB_DRAFTS_BRANCH`, `RECIPEBOX_GITHUB_PATH` | `main`, `drafts`, `recipes` | Where recipes and drafts live in the repository. |
 
-No password hash, session key or Entra ID secret is needed: Static Web Apps signs people in. The script warns about leftover settings from the App Service setup, such as `AZURE_WEBAPP_NAME`, and stops if `AZURE_STATIC_WEB_APP` is missing but `AZURE_WEBAPP_NAME` is set, so you can rename it.
+No password hash, session key or Entra ID secret is needed: Static Web Apps signs people in. If `AZURE_STATIC_WEB_APP` is missing but the old name `AZURE_WEBAPP_NAME` is set, the script stops so you can rename it.
 
 ### 3. Prime Azure and GitHub
 

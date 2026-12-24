@@ -108,7 +108,7 @@ set +a
 
 if [ -z "${AZURE_STATIC_WEB_APP:-}" ]; then
   [ -z "${AZURE_WEBAPP_NAME:-}" ] ||
-    die "$ENV_FILE is from the App Service setup. Rename AZURE_WEBAPP_NAME to AZURE_STATIC_WEB_APP (docs/deploy.md, step 2)."
+    die "$ENV_FILE uses the old name AZURE_WEBAPP_NAME. Rename AZURE_WEBAPP_NAME to AZURE_STATIC_WEB_APP (docs/deploy.md, step 2)."
   die "Set AZURE_STATIC_WEB_APP in $ENV_FILE."
 fi
 [[ ${RECIPEBOX_GITHUB_REPO:-} =~ ^[^/[:space:]]+/[^/[:space:]]+$ ]] ||
@@ -148,15 +148,6 @@ RG=${AZURE_RESOURCE_GROUP:-rg-$APP}
 DEPLOY_APP=${AZURE_DEPLOY_APP_NAME:-recipebox-deploy}
 CODE_ENV=azure-editor     # must match .github/workflows/azure-editor.yml
 
-# Settings from the App Service setup, which the Static Web Apps editor doesn't use.
-obsolete=()
-for name in AZURE_WEBAPP_NAME AZURE_APP_SERVICE_SKU AZURE_ADMIN_OBJECT_ID AZURE_DEPLOY_INFRA AZURE_INFRA_APP_NAME \
-  RECIPEBOX_SECRET_KEY RECIPEBOX_ADMIN_PASSWORD_HASH RECIPEBOX_PASSWORD_LOGIN RECIPEBOX_ENTRA_TENANT_ID \
-  RECIPEBOX_ENTRA_CLIENT_ID RECIPEBOX_ENTRA_CLIENT_SECRET RECIPEBOX_ENTRA_ADMINS; do
-  [ -z "${!name:-}" ] || obsolete+=("$name")
-done
-[ ${#obsolete[@]} -eq 0 ] ||
-  warn "Not used by the Static Web Apps editor, so ignored; remove them from $ENV_FILE: ${obsolete[*]}"
 
 $DRY_RUN && say "Dry run: nothing will be created or changed."
 

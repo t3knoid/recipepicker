@@ -180,13 +180,13 @@ def run_shim(headers: list, path="/api/editor", query=b"") -> dict:
     async def app(scope, receive, send):
         seen.update(scope)
     scope = {"type": "http", "path": path, "raw_path": path.encode(), "query_string": query,
-             "headers": headers, "scheme": "http", "server": ("backend.azurewebsites.net", 80)}
+             "headers": headers, "scheme": "http", "server": ("backend.internal", 80)}
     asyncio.run(swa.restore_original_url(app)(scope, None, None))
     return seen
 
 
 def test_shim_restores_the_original_url():
-    s = run_shim([(b"host", b"backend.azurewebsites.net"),
+    s = run_shim([(b"host", b"backend.internal"),
                   (b"x-ms-original-url", b"https://kind-stone.azurestaticapps.net/tags/caf%C3%A9%20au%20lait/?a=1&b=two%20words")])
     assert s["path"] == "/tags/café au lait/"                        # decoded, as ASGI expects
     assert s["raw_path"] == b"/tags/caf%C3%A9%20au%20lait/"

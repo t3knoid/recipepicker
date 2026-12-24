@@ -2,7 +2,7 @@
 
 The `recipepicker_editor` role in the Ansible repository is the Ansible version of [priming](deploy.md#3-prime-azure-and-github) (`infra/prime.sh`) for the [editor on Azure Static Web Apps](deploy.md#editor-on-azure-static-web-apps). It creates everything listed in [What priming creates](deploy.md#what-priming-creates), and deploys [`infra/main.bicep`](../infra/main.bicep) through [`infra/main.bicepparam`](../infra/main.bicepparam), as the scripts do. The difference is where the values come from: role variables and an Ansible Vault file replace `.env.azure`.
 
-> **The role must be updated.** It was written for the earlier App Service editor, with Key Vault, an infrastructure deploy identity and a managed Entra ID sign-in app. None of those exist any more. Until the role matches this page, prime with `infra/prime.sh` or `infra/prime.ps1`. An older role run would deploy parameters that `main.bicep` no longer accepts.
+> **The role must be updated.** It was written for the earlier hosted editor, with a secrets store, an infrastructure deploy identity and the editor's own Entra ID sign-in app. None of those exist any more. Until the role matches this page, prime with `infra/prime.sh` or `infra/prime.ps1`. An older role run would deploy parameters that `main.bicep` no longer accepts.
 
 > **Keep it in step.** `infra/prime.sh`, `infra/prime.ps1`, this role and [Priming by hand](deploy.md#priming-by-hand) must create the same things. When you change one, change the others.
 

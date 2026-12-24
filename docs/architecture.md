@@ -139,10 +139,9 @@ GitHub Pages and Cloudflare Pages can't run the Python editor: they serve files,
 | Option | Verdict |
 | --- | --- |
 | Editor on your own computer only | Free and simple, and still supported. But you can only edit at that computer. |
-| Editor on Azure App Service F1 | The first hosted editor used this. Dropped: some subscriptions have an App Service quota of 0 for F1 and B1, and Azure refuses to raise it. F1 also slept after about 20 idle minutes and had a 60 CPU-minute daily quota. |
-| Everything on Azure App Service Basic (B1) | Works where there's quota, but costs about US$13 a month for what is mostly a static site. |
+| Editor on an always-on Azure web app | The first hosted editor used this. Dropped because of subscription quota: see [Why Static Web Apps](deploy.md#why-static-web-apps-not-app-service). The paid tier that avoids the quota costs about US$13 a month for what is mostly a static site. |
 | Self-host the editor in the homelab and expose it to the internet | Possible, but it opens a path into the home network for a rarely used tool. |
-| **Public site on Pages + editor on Azure Static Web Apps Free (chosen)** | Visitors get the free, fast static site on the custom domain. The admin gets a free editor with HTTPS, using no App Service quota. |
+| **Public site on Pages + editor on Azure Static Web Apps Free (chosen)** | Visitors get the free, fast static site on the custom domain. The admin gets a free editor with HTTPS, at no cost. |
 
 The editor can have its own domain, such as `edit.recipepicker.example.com` (`AZURE_CUSTOM_DOMAIN`; see [deploy.md](deploy.md#using-your-own-domain-for-the-editor)), so the `azurestaticapps.net` address doesn't show. Embedding the editor in the public site with an iframe was rejected instead:
 
