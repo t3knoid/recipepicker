@@ -162,7 +162,25 @@ fi
 # the azure-editor environment. No secret: see docs/deploy.md.
 
 say "Code deploy identity (environment $CODE_ENV)"
-SUBJECT="repo:$REPO:environment:$CODE_ENV"
+# The subject GitHub puts in the repository's tokens. Repositories created since July 2026, and
+# older ones that opted in, use the immutable form with the owner and repository IDs
+# (repo:owner@123/name@456); others use repo:owner/name. GitHub reports the prefix it uses.
+oidc_json=
+if $USE_GH && command -v gh >/dev/null; then
+  oidc_json=$(gh api "repos/$REPO/actions/oidc/customization/sub" 2>/dev/null || true)
+fi
+if [ -z "$oidc_json" ] && command -v curl >/dev/null; then   # works without signing in for a public repository
+  oidc_json=$(curl -fsS -H "Accept: application/vnd.github+json" \
+    "https://api.github.com/repos/$REPO/actions/oidc/customization/sub" 2>/dev/null || true)
+fi
+SUBJECT_PREFIX=$(printf '%s' "$oidc_json" | tr -d '\n' | sed -n 's/.*"sub_claim_prefix" *: *"\([^"]*\)".*/\1/p')
+if [ -z "$SUBJECT_PREFIX" ]; then
+  SUBJECT_PREFIX="repo:$REPO"
+  warn "Couldn't read the repository's OpenID Connect subject format from GitHub, so assuming $SUBJECT_PREFIX. If the deploy fails with AADSTS700213, sign in with gh auth login and run this again."
+elif printf '%s' "$oidc_json" | grep -q '"use_default" *: *false'; then
+  warn "The repository customizes its OpenID Connect subject claim. This script expects the default claims, ending in :environment:$CODE_ENV."
+fi
+SUBJECT="$SUBJECT_PREFIX:environment:$CODE_ENV"
 PARAMS=$(printf '{"name": "github-%s", "issuer": "https://token.actions.githubusercontent.com", "subject": "%s", "audiences": ["api://AzureADTokenExchange"]}' \
   "$CODE_ENV" "$SUBJECT")
 DEPLOY_CLIENT_ID=$(az ad app list --filter "displayName eq '$DEPLOY_APP'" --query "[0].appId" -o tsv)

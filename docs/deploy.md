@@ -183,7 +183,7 @@ Near the end it prints an **invitation link**. Open it within 7 days, signed in 
 | Item | Name | Details |
 | --- | --- | --- |
 | Resource group | `rg-<app name>` | In `AZURE_LOCATION`. |
-| Code deploy identity | App registration `recipebox-deploy` | Federated credential `github-azure-editor`, subject `repo:<owner>/<repo>:environment:azure-editor`. `main.bicep` gives it **Contributor on the Static Web App only**. |
+| Code deploy identity | App registration `recipebox-deploy` | Federated credential `github-azure-editor`, subject `<prefix>:environment:azure-editor`, where `<prefix>` is the one GitHub reports for your repository (see [part C](#c-create-the-deploy-identity)). `main.bicep` gives it **Contributor on the Static Web App only**. |
 | Azure resources | Deployment `main` | `main.bicep`: the Static Web App and that role assignment. |
 | App settings | On the Static Web App | `RECIPEBOX_AUTH=swa`, `RECIPEBOX_GITHUB_REPO`, `RECIPEBOX_GITHUB_TOKEN`, `RECIPEBOX_BASE_URL`, and those of `RECIPEBOX_TITLE`, `RECIPEBOX_AUTH_PROVIDERS`, `RECIPEBOX_ADMIN_ROLE`, `RECIPEBOX_GITHUB_BRANCH`, `RECIPEBOX_GITHUB_DRAFTS_BRANCH`, `RECIPEBOX_GITHUB_PATH` and `RECIPEBOX_API_TOKEN` that are set. The whole list is replaced on every run. |
 | Admin invitation | `AZURE_ADMIN_INVITE` | Role `admin` (or `RECIPEBOX_ADMIN_ROLE`), valid for 7 days. Skipped if that user already has the role. |
@@ -259,26 +259,29 @@ az group create --name $RG --location eastus2
 2. Name it `recipebox-deploy`. Under **Supported account types**, choose **Accounts in this organizational directory only**. Leave **Redirect URI** empty, then click **Register**.
 3. On the app's **Overview**, note the **Application (client) ID**.
 4. Note the identity's **object ID**. Click the link next to **Managed application in local directory**, which opens the app under **Enterprise applications**, and copy the **Object ID** shown there. This is the service principal's object ID. The portal creates the service principal when you register the app.
-5. Back in the app registration, open **Certificates & secrets → Federated credentials → Add credential**:
-   * **Federated credential scenario:** **GitHub Actions deploying Azure resources**.
-   * **Organization:** your GitHub user or organization. **Repository:** the repository's name.
-   * **Entity type:** **Environment**. **GitHub environment name:** `azure-editor`.
+5. Find the subject your repository's tokens carry. Open `https://api.github.com/repos/<owner>/<repo>/actions/oidc/customization/sub` in a browser (for a private repository, use the command below) and copy `sub_claim_prefix`. Repositories created since July 2026, and older ones that opted in, use GitHub's immutable form with the account and repository IDs, such as `repo:octo-org@123456/recipepicker@456789`. Others use `repo:<owner>/<repo>`. Add `:environment:azure-editor` to get the subject.
+6. Back in the app registration, open **Certificates & secrets → Federated credentials → Add credential**:
+   * **Federated credential scenario:** **Other issuer**. (The **GitHub Actions deploying Azure resources** scenario builds the subject from names, which is wrong for a repository with immutable subjects.)
+   * **Issuer:** `https://token.actions.githubusercontent.com`.
+   * **Type:** **Explicit subject identifier**. **Value:** the subject from step 5.
    * **Name:** `github-azure-editor`. Leave the audience as `api://AzureADTokenExchange`.
    * Click **Add**.
 
-**Check:** the credential's subject reads `repo:<owner>/<repo>:environment:azure-editor`. It must match your repository exactly, including upper and lower case.
+**Check:** the credential's subject matches step 5 exactly, including upper and lower case.
 
 Don't create a client secret. The identity signs in with the federated credential and has no password.
 
 **Command line:** unlike the portal, `az ad app create` doesn't create the service principal, so `az ad sp create` does that. Its output is the object ID that part D needs.
 
 ```bash
+PREFIX=$(gh api repos/$REPO/actions/oidc/customization/sub --jq .sub_claim_prefix)
+echo "$PREFIX"                                 # e.g. repo:octo-org@123456/recipepicker@456789
 DEPLOY_CLIENT=$(az ad app create --display-name recipebox-deploy --sign-in-audience AzureADMyOrg --query appId -o tsv)
 DEPLOY_OBJECT=$(az ad sp create --id $DEPLOY_CLIENT --query id -o tsv)
 az ad app federated-credential create --id $DEPLOY_CLIENT --parameters '{
   "name": "github-azure-editor",
   "issuer": "https://token.actions.githubusercontent.com",
-  "subject": "repo:'"$REPO"':environment:azure-editor",
+  "subject": "'"$PREFIX"':environment:azure-editor",
   "audiences": ["api://AzureADTokenExchange"]}'
 
 # Check: prints the subject
@@ -450,7 +453,7 @@ Static Web Apps signs people in, and the editor lets in only those with the `adm
 * **`The write API is off: set RECIPEBOX_API_TOKEN to use it`:** the hosted REST API is read-only until you add `RECIPEBOX_API_TOKEN` to `.env.azure` and run the priming script again.
 * **`500 Backend call failure`:** a request ran into the 45-second limit, or the Function failed to start. Try again. If it keeps happening, check the logs.
 * **The first request is slow:** the editor was stopped while idle (see the limits above).
-* **`AADSTS700213: No matching federated identity record found`** in the deploy workflow: the repository or environment name doesn't match the identity's federated credential, for example after renaming the repository. Update `RECIPEBOX_GITHUB_REPO` in `.env.azure` and run the priming script again. It corrects the credential.
+* **`AADSTS700213: No matching federated identity record found`** in the deploy workflow: the subject in GitHub's token doesn't match the identity's federated credential. The log shows the subject GitHub sent (`subject claim - repo:...`). Common causes: the repository was renamed or transferred, or it switched to GitHub's immutable subjects (`repo:owner@123/name@456`). Check `RECIPEBOX_GITHUB_REPO` in `.env.azure`, then run the priming script again: it reads the subject format from GitHub and corrects the credential. Without `gh` signed in, it can read the format only for a public repository.
 * **The deploy workflow fails at "Deploy" with an authorization error:** the deploy identity lacks Contributor on the Static Web App, so it can't read the deployment token. Run the priming script again.
 * **`AZURE_LOCATION is … but Static Web Apps is only offered in …`:** pick a region from [Free plan limits](#free-plan-limits). An existing resource group can be in any region; only the Static Web App's region is limited.
 

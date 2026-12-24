@@ -253,7 +253,32 @@ function Invoke-Prime {
     # Code deploy identity: an app registration whose federated credential trusts GitHub's tokens
     # for workflow runs in the azure-editor environment. No secret: see docs/deploy.md.
     Write-Step "Code deploy identity (environment $codeEnv)"
-    $subject = "repo:${repo}:environment:$codeEnv"
+    # The subject GitHub puts in the repository's tokens. Repositories created since July 2026, and
+    # older ones that opted in, use the immutable form with the owner and repository IDs
+    # (repo:owner@123/name@456); others use repo:owner/name. GitHub reports the prefix it uses.
+    $oidc = $null
+    if (-not $NoGitHub -and (Get-Command gh -ErrorAction SilentlyContinue)) {
+        $json = Invoke-Native gh @('api', "repos/$repo/actions/oidc/customization/sub") -AllowFail -Quiet
+        if ($script:NativeExit -eq 0 -and $json) { $oidc = $json | ConvertFrom-Json }
+    }
+    if (-not $oidc) {
+        # Works without signing in for a public repository.
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            $oidc = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/actions/oidc/customization/sub" `
+                -Headers @{ Accept = 'application/vnd.github+json' } -UseBasicParsing
+        } catch { $oidc = $null }
+    }
+    if ($oidc -and $oidc.sub_claim_prefix) {
+        $subjectPrefix = $oidc.sub_claim_prefix
+        if ($oidc.use_default -eq $false) {
+            Write-Warn "The repository customizes its OpenID Connect subject claim. This script expects the default claims, ending in :environment:$codeEnv."
+        }
+    } else {
+        $subjectPrefix = "repo:$repo"
+        Write-Warn "Couldn't read the repository's OpenID Connect subject format from GitHub, so assuming $subjectPrefix. If the deploy fails with AADSTS700213, sign in with gh auth login and run this again."
+    }
+    $subject = "${subjectPrefix}:environment:$codeEnv"
     # A file, not an argument: Windows PowerShell and az.cmd would mangle the JSON's quotes.
     $params = New-TempJson (@{
             name      = "github-$codeEnv"
