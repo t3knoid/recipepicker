@@ -16,8 +16,7 @@ Configuration (environment variables, or a .env file; see .env.example):
   RECIPEBOX_ADMIN_USER            local admin username (default: admin)
   RECIPEBOX_ADMIN_PASSWORD_HASH   from `python -m recipebox hash-password`; enables password login.
                                   Until this (or Entra ID) is set, admin/admin works from localhost only.
-  RECIPEBOX_ALLOW_DEFAULT_LOGIN   false turns that admin/admin fallback off (default: true, but false
-                                  on Azure App Service, which sets WEBSITE_SITE_NAME)
+  RECIPEBOX_ALLOW_DEFAULT_LOGIN   false turns that admin/admin fallback off (default: true)
   RECIPEBOX_SESSION_HOURS         log out after this many hours without activity (default: 8)
   RECIPEBOX_LOGIN_MAX_ATTEMPTS    failed password logins allowed per address... (default: 5)
   RECIPEBOX_LOGIN_LOCKOUT_MINUTES ...within this many minutes before locking it out (default: 15)
@@ -128,8 +127,7 @@ class AuthConfig:
             session_hours=env_float("RECIPEBOX_SESSION_HOURS", 8, minimum=0.05),
             login_max_attempts=env_int("RECIPEBOX_LOGIN_MAX_ATTEMPTS", 5, minimum=1),
             login_lockout_minutes=env_float("RECIPEBOX_LOGIN_LOCKOUT_MINUTES", 15, minimum=0),
-            # A hosted server sits behind a proxy, where "localhost" can't be trusted: no default login.
-            allow_default_login=env_bool("RECIPEBOX_ALLOW_DEFAULT_LOGIN", default=not e("WEBSITE_SITE_NAME")),
+            allow_default_login=env_bool("RECIPEBOX_ALLOW_DEFAULT_LOGIN", True),
         )
 
     @property

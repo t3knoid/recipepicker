@@ -23,7 +23,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from . import __version__
 from .auth import (LOCAL_HOSTS, SWA_PROVIDERS, AuthConfig, EntraError, EntraLogin, LoginThrottle, safe_next,
                    swa_principal)
-from .config import check_key_vault_references, env_bool, env_int, load_env_file, working_copy_dir
+from .config import env_bool, env_int, load_env_file, working_copy_dir
 from .models import RecipeIn, Source
 from .publish import PublishError, make_publisher
 from .render import STATIC, SiteConfig, make_env
@@ -38,7 +38,7 @@ log = logging.getLogger("recipebox")
 
 
 def client_ip(request: Request) -> str:
-    """The visitor's address. Behind a reverse proxy (Azure App Service, a load balancer), set
+    """The visitor's address. Behind a reverse proxy (nginx, a load balancer), set
     RECIPEBOX_PROXY_HOPS to the number of proxies: the address is then read from the right-hand
     end of X-Forwarded-For, the part the proxy itself added (so visitors can't fake it)."""
     hops = env_int("RECIPEBOX_PROXY_HOPS", 0, minimum=0)
@@ -569,7 +569,6 @@ def _err(e: Exception) -> str:
 
 def app_from_env(background_sync: bool = True) -> FastAPI:  # for `uvicorn recipebox.app:app_from_env --factory`
     load_env_file()  # again here: `serve --reload` runs the app in a fresh process
-    check_key_vault_references()
     app = create_app(Path(working_copy_dir()))
     pub = app.state.publisher
     if background_sync and hasattr(pub, "sync") and getattr(pub, "synced", None) is not None:

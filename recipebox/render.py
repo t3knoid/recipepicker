@@ -24,7 +24,7 @@ class SiteConfig:
         self.static_mode = static_mode
         self.editable = editable and not static_mode
         self.base_url = (base_url or os.environ.get("RECIPEBOX_BASE_URL", "")).rstrip("/")
-        # Hosted editor (e.g. https://recipepicker.azurewebsites.net). The static site links its
+        # Hosted editor (e.g. https://my-recipes.azurestaticapps.net). The static site links its
         # "Admin login" there, since the static site itself has no login.
         self.editor_url = (os.environ.get("RECIPEBOX_EDITOR_URL") or "").rstrip("/")
 

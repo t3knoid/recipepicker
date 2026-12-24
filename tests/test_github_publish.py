@@ -588,11 +588,11 @@ def test_client_ip_behind_proxy(tmp_path, monkeypatch, xff, hops, expected):
     assert client_ip(req) == expected
 
 
-def test_default_login_off_on_azure(tmp_path, monkeypatch):
+def test_default_login_can_be_turned_off(tmp_path, monkeypatch):
     for k in ("RECIPEBOX_ADMIN_PASSWORD_HASH", "RECIPEBOX_ALLOW_DEFAULT_LOGIN", "RECIPEBOX_ENTRA_TENANT_ID"):
         monkeypatch.delenv(k, raising=False)
     assert AuthConfig.from_env().default_password_active
-    monkeypatch.setenv("WEBSITE_SITE_NAME", "my-recipes")  # set by App Service
+    monkeypatch.setenv("RECIPEBOX_ALLOW_DEFAULT_LOGIN", "false")
     cfg = AuthConfig.from_env()
     assert not cfg.default_password_active and not cfg.any_enabled
     page = TestClient(create_app(tmp_path, auth=cfg), client=("127.0.0.1", 1)).get("/login/").text
@@ -600,13 +600,13 @@ def test_default_login_off_on_azure(tmp_path, monkeypatch):
 
 
 def test_entra_redirect_uses_base_url(tmp_path, monkeypatch):
-    monkeypatch.setenv("RECIPEBOX_BASE_URL", "https://my-recipes.azurewebsites.net")
+    monkeypatch.setenv("RECIPEBOX_BASE_URL", "https://recipes.example.com")
     from test_auth import TENANT, FakeMsal
     fake = FakeMsal({})
     monkeypatch.setattr(EntraLogin, "client", lambda self: fake)
     cfg = AuthConfig(secret_key="k", entra_tenant=TENANT, entra_client_id="cid", entra_client_secret="s")
     TestClient(create_app(tmp_path, auth=cfg)).get("/login/entra/", follow_redirects=False)
-    assert fake.redirect_uri == "https://my-recipes.azurewebsites.net/auth/entra/callback"
+    assert fake.redirect_uri == "https://recipes.example.com/auth/entra/callback"
 
 
 def test_static_site_links_to_editor(tmp_path, monkeypatch):
@@ -614,7 +614,7 @@ def test_static_site_links_to_editor(tmp_path, monkeypatch):
     (tmp_path / "r" / "a.yaml").write_bytes((FIX / "recipes" / "peanut-noodles.yaml").read_bytes())
     build(tmp_path / "r", tmp_path / "plain", SiteConfig(static_mode=True))
     assert "Admin login" not in (tmp_path / "plain" / "index.html").read_text(encoding="utf-8")
-    monkeypatch.setenv("RECIPEBOX_EDITOR_URL", "https://my-recipes.azurewebsites.net/")
+    monkeypatch.setenv("RECIPEBOX_EDITOR_URL", "https://recipes.example.com/")
     build(tmp_path / "r", tmp_path / "linked", SiteConfig(static_mode=True))
-    assert 'href="https://my-recipes.azurewebsites.net/login/"' in \
+    assert 'href="https://recipes.example.com/login/"' in \
         (tmp_path / "linked" / "index.html").read_text(encoding="utf-8")

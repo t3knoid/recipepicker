@@ -57,7 +57,7 @@ jobs:
         env:
           # Optional repo variable (Settings → Secrets and variables → Actions → Variables).
           SITE_TITLE: ${{ vars.RECIPEBOX_TITLE }}
-          # Optional: URL of the hosted editor (e.g. Azure App Service) for the "Admin login" link.
+          # Optional: URL of the hosted editor (Azure Static Web Apps) for the "Admin login" link.
           RECIPEBOX_EDITOR_URL: ${{ vars.RECIPEBOX_EDITOR_URL }}
         run: >
           python -m recipebox build --out site

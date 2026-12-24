@@ -45,7 +45,7 @@
   <div class="notice">
     <p><strong>No login method is set up.</strong> Set <code>RECIPEBOX_ADMIN_PASSWORD_HASH</code>
       (from <code>python -m recipebox hash-password</code>) or the Microsoft Entra ID settings,
-      then restart the app. On Azure App Service, add them under <em>Settings → Environment variables</em>.</p>
+      then restart the app.</p>
   </div>
   {% endif %}
   {% if secret_is_random and auth.any_enabled %}
