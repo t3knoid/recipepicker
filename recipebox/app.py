@@ -93,7 +93,9 @@ def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig 
         # Signed cookie; SameSite=Lax keeps other sites from POSTing to the editor with it.
         app.add_middleware(SessionMiddleware, secret_key=auth.secret_key, session_cookie="recipebox_session",
                            max_age=int(auth.session_hours * 3600), same_site="lax", https_only=secure_cookie)
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    # check_dir=False: the Static Web Apps bundle leaves static/ out of the Function, since the
+    # platform serves /static/* itself. The mount still lets templates build /static/ URLs.
+    app.mount("/static", StaticFiles(directory=STATIC, check_dir=False), name="static")
     app.state.store = store
     app.state.auth = auth
     app.state.entra = entra

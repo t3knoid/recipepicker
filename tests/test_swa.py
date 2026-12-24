@@ -234,3 +234,11 @@ def test_bundle(tmp_path):
     swa.bundle(tmp_path / "dist", req, providers=["github", "aad"], install=False)   # rebuilds cleanly
     cfg = json.loads((site / "staticwebapp.config.json").read_text(encoding="utf-8"))
     assert not any(r["route"].startswith("/.auth/") for r in cfg["routes"])
+
+
+def test_app_starts_without_static_folder(tmp_path, monkeypatch):
+    """The bundle's Function has no recipebox/static (Static Web Apps serves it), yet must start."""
+    import recipebox.app as app_module
+    monkeypatch.setattr(app_module, "STATIC", tmp_path / "missing")
+    page = TestClient(app_module.create_app(tmp_path / "recipes")).get("/")
+    assert page.status_code == 200 and "/static/style.css" in page.text
