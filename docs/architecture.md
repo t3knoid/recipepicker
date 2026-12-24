@@ -3,7 +3,7 @@
 Recipe Box splits into two halves that run in different places:
 
 * **The static half** is what visitors read. These are plain HTML, CSS, JavaScript and JSON files, built ahead of time and served by a static host (GitHub Pages or Cloudflare Pages).
-* **The active half** is what the admin uses to change recipes: the login, the editor and the Publish button. It's a Python (FastAPI) app hosted on Azure App Service, so the admin can edit from any browser. It can also run on your own computer (see [getting-started.md](getting-started.md)).
+* **The active half** is what the admin uses to change recipes: sign-in, the editor and the Publish button. It's a Python (FastAPI) app hosted on Azure Static Web Apps, so the admin can edit from any browser. It can also run on your own computer (see [getting-started.md](getting-started.md)).
 
 The two halves never talk to each other directly. They meet in the **Git repository**, which is the only place recipes are stored for good.
 
@@ -13,24 +13,23 @@ The two halves never talk to each other directly. They meet in the **Git reposit
 flowchart TB
     admin([admin])
 
-    subgraph azure["ACTIVE HALF (write): Microsoft Azure, resource group rg-#lt;name#gt;"]
+    subgraph azure["ACTIVE HALF (write): Azure Static Web Apps (Free), resource group rg-#lt;name#gt;"]
         direction TB
-        editor["<b>Editor app</b> on App Service F1<br/>#lt;name#gt;.azurewebsites.net<br/>login, editor, preview, drafts, Publish"]
-        kv[("<b>Key Vault</b><br/>password hash, session key,<br/>API token, GitHub token")]
-        disk[("<b>/home/data/recipes</b><br/>working copy, drafts as YAML")]
-        kv -. "read with the app's<br/>managed identity" .-> editor
-        editor -- "1. Save (draft)" --> disk
+        signin["<b>Built-in sign-in</b><br/>GitHub or Microsoft account,<br/>admin role by invitation"]
+        editor["<b>Editor app</b>, a managed Python Function<br/>#lt;name#gt;.azurestaticapps.net<br/>editor, preview, drafts, Publish"]
+        tmp[("<b>Temporary folder</b><br/>working copy, rebuilt at every start")]
+        signin -- "x-ms-client-principal" --> editor
+        editor -- "1. Save" --> tmp
     end
 
     subgraph github["GitHub"]
         direction TB
-        repo["<b>Repository</b><br/>recipes/*.yaml: the only permanent copy<br/>recipebox/: the code for both halves"]
+        drafts["<b>drafts branch</b><br/>unpublished edits; nothing builds it"]
+        repo["<b>main branch</b><br/>recipes/*.yaml: the published copy<br/>recipebox/: the code for both halves"]
         pagesWf["<b>pages.yml</b><br/>test, then python -m recipebox build"]
-        azureWf["<b>azure-editor.yml</b><br/>test, then deploy the editor code"]
-        infraWf["<b>azure-infra.yml</b><br/>deploy infra/main.bicep"]
-        repo -- "3. push to main<br/>(recipes changed)" --> pagesWf
+        azureWf["<b>azure-editor.yml</b><br/>test, bundle, deploy the editor"]
+        repo -- "4. push to main<br/>(recipes changed)" --> pagesWf
         repo -- "push to main<br/>(code changed)" --> azureWf
-        repo -- "push to main<br/>(infra changed)" --> infraWf
     end
 
     subgraph static["STATIC HALF (read)"]
@@ -39,26 +38,28 @@ flowchart TB
 
     visitors([visitors])
 
-    admin -- "HTTPS: password<br/>or Entra ID" --> editor
-    disk -- "2. Publish = one commit<br/>through the GitHub API" --> repo
-    repo -. "Sync from GitHub<br/>(on start, or on request)" .-> disk
+    admin -- "HTTPS" --> signin
+    tmp -- "2. a few seconds later:<br/>commit to drafts" --> drafts
+    tmp -- "3. Publish = one commit<br/>through the GitHub API" --> repo
+    repo -. "on start, or Sync from GitHub" .-> tmp
+    drafts -. "on start" .-> tmp
     azureWf -. "deploy code<br/>(OpenID Connect, no password)" .-> editor
-    infraWf -. "deploy resources<br/>(OpenID Connect, no password)" .-> azure
-    pagesWf -- "4. deploy" --> site
+    pagesWf -- "5. deploy" --> site
     site -- "browse" --- visitors
-    site -. "Admin login link" .-> editor
+    site -. "Admin login link" .-> signin
 ```
 
-The Azure resources (App Service plan, web app, Key Vault, role assignments) are declared in [`infra/main.bicep`](../infra/main.bicep). A script, [`infra/prime.sh`](../infra/prime.sh) or its PowerShell version [`infra/prime.ps1`](../infra/prime.ps1), sets them up once with your own Azure rights, and puts the secrets straight into Key Vault ([deploy.md](deploy.md#3-prime-azure-and-github)). The Ansible role can do the same ([ansible.md](ansible.md)). After that, GitHub Actions deploys both: `azure-infra.yml` when `infra/` changes, and `azure-editor.yml` when the code changes. Neither workflow handles a secret.
+The Azure resources (the Static Web App, and the deploy identity's role on it) are declared in [`infra/main.bicep`](../infra/main.bicep). A script, [`infra/prime.sh`](../infra/prime.sh) or its PowerShell version [`infra/prime.ps1`](../infra/prime.ps1), sets them up with your own Azure rights, sets the editor's settings (including the GitHub token) and invites you as admin ([deploy.md](deploy.md#3-prime-azure-and-github)). After that, `azure-editor.yml` deploys the code on every push. It reads the Static Web App's deployment token from Azure at run time, so no secret is stored in GitHub.
 
 The numbers show what happens when the admin adds a recipe:
 
-1. **Save.** The editor writes a YAML file to its working copy in `/home/data/recipes`, which survives restarts. A new recipe is a draft, which only the logged-in admin can see.
-2. **Publish.** The editor marks the selected drafts as published and commits those files to the repository in one commit through the GitHub REST API, using a fine-grained token kept in Key Vault. An editor on your own computer makes the same commit with `git commit` and `git push` instead.
-3. **Build.** The push to `main` starts the Pages workflow. It runs the tests, then `python -m recipebox build`, which renders every published recipe to static files.
-4. **Deploy.** The workflow uploads those files to GitHub Pages. About a minute after Publish, visitors see the change.
+1. **Save.** The editor writes a YAML file to its working copy, a temporary folder. A new recipe is a draft, which only a signed-in admin can see.
+2. **Draft.** A few seconds later, the page asks the editor to commit its unsaved edits to the `drafts` branch on GitHub. No workflow builds that branch, so nothing is published, but the edit is now safe if the editor stops.
+3. **Publish.** The editor marks the selected drafts as published and commits those files to `main` in one commit through the GitHub REST API. It then squashes the `drafts` branch into a single commit holding only what's still unpublished. An editor on your own computer has no drafts branch: it makes the same commit with `git commit` and `git push`.
+4. **Build.** The push to `main` starts the Pages workflow. It runs the tests, then `python -m recipebox build`, which renders every published recipe to static files.
+5. **Deploy.** The workflow uploads those files to GitHub Pages. About a minute after Publish, visitors see the change.
 
-Recipes changed on GitHub by other means, such as a push from your computer, reach the editor through **Sync from GitHub**. It runs on every start and when you click the button.
+Recipes changed on GitHub by other means, such as a push from your computer, reach the editor when it next starts (every start rebuilds the working copy from GitHub), or when you click **Sync from GitHub**.
 
 ## The static half (what visitors use)
 
@@ -78,27 +79,32 @@ Everything a visitor can do works without a server: browsing, tags, search and s
 
 `python -m recipebox serve` runs the FastAPI app:
 
-* login with a password (scrypt hash) and/or Microsoft Entra ID, with a lockout after repeated failed passwords;
+* sign-in: on your computer or your own server, a password (scrypt hash) and/or Microsoft Entra ID, with a lockout after repeated failed passwords; on Azure, Static Web Apps' built-in sign-in and an `admin` role (see [authentication.md](authentication.md));
 * the editor (Quill rich-text editor; the HTML is cleaned with `nh3` before it's saved);
 * preview of unsaved changes, rendered with the public templates;
-* drafts, visible only to the logged-in admin;
+* drafts, visible only to a signed-in admin;
 * the Publish page, which lists what changed and commits the selected recipes;
 * a full REST API, with writes protected by `RECIPEBOX_API_TOKEN`.
 
 It stores nothing permanently. The recipes folder it works on is a **working copy**, and its publish backend depends on where it runs:
 
-| Where the editor runs | Working copy | Publish does | Picks up changes made elsewhere |
-| --- | --- | --- | --- |
-| Your computer | `recipes/` in your git clone | `git commit` + `git push` (`publish.py`) | `git pull` |
-| Azure App Service | `/home/data/recipes`, no git clone | One commit through the GitHub API (`github_publish.py`) | Automatically on every start, or **Sync from GitHub** |
+| Where the editor runs | Working copy | Save does | Publish does | Picks up changes made elsewhere |
+| --- | --- | --- | --- | --- |
+| Your computer | `recipes/` in your git clone | Writes the file | `git commit` + `git push` (`publish.py`) | `git pull` |
+| Azure Static Web Apps | A temporary folder, no git clone | Writes the file, then commits it to the `drafts` branch | One commit on `main` through the GitHub API, then squashes `drafts` (`github_publish.py`) | On every start, or **Sync from GitHub** |
 
-The Azure editor tracks which GitHub version of each file it last saw in `.github-sync.json`. With that, it can tell three cases apart:
+On Azure, `python -m recipebox swa-bundle` packages the app as a managed Function (`swa.py`). Static Web Apps rewrites every request to that Function and passes the original URL in a header, which `swa.py` puts back so the app sees the address the browser asked for.
 
-* changed only on GitHub: it downloads the new version;
-* changed only in the editor: it waits for Publish;
-* changed in both places: it reports a conflict and keeps the editor's copy.
+### Drafts on GitHub
 
-Publish refuses to overwrite a recipe that changed on GitHub since the last sync. It also updates the branch with a non-forced ref update, so a push that lands at the same moment is rejected instead of lost.
+The `drafts` branch has no history in common with `main`. It holds each drafted recipe at the same path as on `main`, plus `drafts.json`, which records the `main` version each draft started from (or that the recipe was deleted). At every start the editor downloads `main` and `drafts`, one archive each, and lays the drafts over `main`. With the recorded starting points it can tell these cases apart:
+
+* changed only on GitHub: it takes the new version;
+* changed only in the editor: it keeps the draft until you publish it;
+* changed in both places: it keeps the draft and marks it as a **conflict**. Publish then refuses to overwrite `main` unless you tick **Overwrite**, or you **Discard** the draft;
+* a draft that ends up the same as `main`: it's dropped.
+
+Publish checks for conflicts before it changes anything. It updates `main` with a non-forced ref update, so a push that lands at the same moment is rejected instead of lost. Squashing rewrites the `drafts` branch with a forced update, after checking that nobody else moved it.
 
 ## Why it's split this way
 
@@ -126,19 +132,25 @@ The design started from these goals:
 
 The cost is that changes take about a minute to appear (the build), and Git isn't built for many people editing at once. For a personal recipe site, both are acceptable.
 
-### Why the editor is separate, and on Azure's free tier
+### Why the editor is separate, and on Static Web Apps
 
 GitHub Pages and Cloudflare Pages can't run the Python editor: they serve files, nothing else. The editor therefore needs its own host. These options were considered:
 
 | Option | Verdict |
 | --- | --- |
 | Editor on your own computer only | Free and simple, and still supported. But you can only edit at that computer. |
-| Everything (public site + editor) on one Azure App Service F1 app | Rejected. F1 can't use a custom domain, sleeps after about 20 idle minutes (slow first visit), and has a 60 CPU-minute daily quota that visitors would use up. |
-| Everything on Azure App Service Basic (B1) | Works, but costs about US$13 a month for what is mostly a static site. |
+| Editor on Azure App Service F1 | The first hosted editor used this. Dropped: some subscriptions have an App Service quota of 0 for F1 and B1, and Azure refuses to raise it. F1 also slept after about 20 idle minutes and had a 60 CPU-minute daily quota. |
+| Everything on Azure App Service Basic (B1) | Works where there's quota, but costs about US$13 a month for what is mostly a static site. |
 | Self-host the editor in the homelab and expose it to the internet | Possible, but it opens a path into the home network for a rarely used tool. |
-| **Public site on Pages + editor on Azure F1 (chosen)** | Visitors get the free, fast static site on the custom domain. The admin gets a free editor at `<name>.azurewebsites.net`, which has HTTPS built in. F1's limits only affect the admin, and they don't matter at that scale. |
+| **Public site on Pages + editor on Azure Static Web Apps Free (chosen)** | Visitors get the free, fast static site on the custom domain. The admin gets a free editor with HTTPS, using no App Service quota. |
 
-The free tier's limits, and how the editor works within them, are listed in [deploy.md](deploy.md#free-tier-f1-limits).
+Static Web Apps sets its own constraints, which shaped the editor:
+
+* **No lasting disk**, and idle instances stop within 15 minutes. So drafts are kept on GitHub, and the working copy is rebuilt at every start.
+* **A Python Function can't set cookies there**: Static Web Apps drops every `Set-Cookie` header the Function sends. The editor's own session login can't work, so the hosted editor uses the platform's sign-in.
+* **Python 3.11 and 45 seconds per request.** Save and Publish take a second or two.
+
+The full list of limits is in [deploy.md](deploy.md#free-plan-limits).
 
 ### Linking the two halves
 
@@ -161,21 +173,25 @@ The same package produces both halves:
 
 | Concern | How it's handled |
 | --- | --- |
-| Who can change recipes | Only a logged-in admin (password and/or Entra ID with an allow-list or app role), or a REST client with `RECIPEBOX_API_TOKEN`. |
-| Password guessing | scrypt-hashed password, and a lockout per client address after repeated failures. Behind a proxy, the address comes from the right-most `X-Forwarded-For` entry (`RECIPEBOX_PROXY_HOPS`). |
-| Session theft | Signed, `HttpOnly`, `SameSite=Lax` cookie; HTTPS-only when the editor's URL is `https://`. `SameSite=Lax` also blocks cross-site form posts. |
-| The development login `admin`/`admin` | Only from localhost, only while no other login is configured, and off by default on Azure. |
+| Who can change recipes | On Azure, only someone signed in through Static Web Apps who holds the `admin` role, given by invitation. On your computer or server, only a logged-in admin (password and/or Entra ID with an allow-list or app role). Anywhere, a REST client with `RECIPEBOX_API_TOKEN`. |
+| A forged sign-in on Azure | The app trusts the `x-ms-client-principal` header only in Static Web Apps mode (`RECIPEBOX_AUTH=swa`). Static Web Apps strips that header from incoming requests, and the Function can't be reached except through the Static Web App. The app itself checks the role on every request: the route rules in `staticwebapp.config.json` only route. |
+| Cross-site requests | On Azure, the sign-in cookie is `SameSite=None`, so the app refuses any state-changing request that doesn't come from its own pages (checked with `Sec-Fetch-Site`, or `Origin` when that's missing). Locally, the session cookie is `SameSite=Lax`, which blocks cross-site form posts. |
+| Password guessing | scrypt-hashed password, and a lockout per client address after repeated failures. Behind a proxy, the address comes from the right-most `X-Forwarded-For` entry (`RECIPEBOX_PROXY_HOPS`). Not used on Azure. |
+| Session theft | Signed, `HttpOnly`, `SameSite=Lax` cookie; HTTPS-only when the editor's URL is `https://`. On Azure, Static Web Apps' own `HttpOnly`, `Secure` cookie. |
+| The development login `admin`/`admin` | Only from localhost, and only while no other login is configured. Never in Static Web Apps mode. |
 | Script injection through recipe HTML | The editor's HTML is cleaned with `nh3` on save. |
-| Draft leaks | Drafts are filtered out of the public pages, API, search and the static build. |
+| Draft leaks | Drafts are filtered out of the public pages, API, search and the static build. The `drafts` branch isn't built by any workflow. |
 | GitHub access from Azure | A fine-grained token for one repository, with *Contents: Read and write* only. |
-| Azure deploys | GitHub Actions signs in with OpenID Connect; no Azure password is stored. The code deploy identity may change only the web app. The infrastructure identity may change only the resource group, and may grant only the three roles `main.bicep` uses. Each identity is trusted only for runs in its own GitHub environment. |
-| Secrets | Kept in the editor's `.env` (git-ignored) or, on Azure, in Key Vault, read by the app through its managed identity. Never in the repository, and never on the static host. |
+| The write API on Azure | Off unless `RECIPEBOX_API_TOKEN` is set. |
+| Azure deploys | GitHub Actions signs in with OpenID Connect; no Azure password is stored. The deploy identity is Contributor on the Static Web App only, and is trusted only for runs in the `azure-editor` GitHub environment. The deployment token is read at run time and masked in the log. |
+| Secrets | Kept in the editor's `.env` (git-ignored) or, on Azure, in the Static Web App's app settings, set from `.env.azure` by the priming script. Never in the repository, and never on the static host. |
 
 ## Limitations
 
 * **Publishing isn't instant.** The public site updates about a minute after Publish.
 * **One editor at a time works best.** Two editors (for example your computer and Azure) can both publish. Edits to the same recipe in both places are caught as conflicts, not merged.
-* **Cold starts.** On Azure F1, the first editor request after about 20 idle minutes takes 10–30 seconds.
+* **Cold starts.** On Azure, the first request after about 15 idle minutes starts a new instance, which takes a few seconds.
+* **Unsaved edits on Azure** live only on the running instance for the few seconds until the draft is saved. The top bar shows when a draft hasn't been saved yet.
 * **Client-side search.** The whole search index is downloaded once. That works well for hundreds of recipes. Many thousands would need a server-side search.
 
 ## Code layout
@@ -183,11 +199,13 @@ The same package produces both halves:
 ```
 recipebox/
   app.py             FastAPI: pages, editor, REST + static-compatible JSON
-  auth.py            admin login: password (scrypt) and Microsoft Entra ID (OIDC via msal)
+  auth.py            admin login: password (scrypt), Microsoft Entra ID (OIDC via msal), or
+                     Static Web Apps sign-in (x-ms-client-principal)
   config.py          settings: .env loading and typed RECIPEBOX_* values
   build.py           static site generator (published recipes only)
   publish.py         Publish with git: drafts → published, commit + push of recipes/
-  github_publish.py  Publish + Sync through the GitHub API (hosted editor, e.g. Azure)
+  github_publish.py  drafts, Publish + Sync through the GitHub API (hosted editor)
+  swa.py             the editor as an Azure Static Web Apps Function; swa-bundle
   models.py          pydantic schema
   storage.py         YAML read/write
   scaling.py         quantity parsing and scaling
@@ -197,9 +215,9 @@ recipebox/
   templates/         Jinja2 (shared by live + static)
   static/            css, app.js (scaler + search), editor.js, vendor/quill (BSD-3)
 recipes/             the recipes (*.yaml)
-infra/               main.bicep: the Azure resources for the hosted editor (plan, app, Key Vault);
-                     prime.sh / prime.ps1: one-time setup of Azure and GitHub (Bash / PowerShell)
+infra/               main.bicep: the Static Web App for the hosted editor;
+                     prime.sh / prime.ps1: setup of Azure and GitHub (Bash / PowerShell)
 tests/               pytest suite + fixtures
 docs/                documentation
-.github/workflows/   pages.yml (public site), azure-editor.yml and azure-infra.yml (optional Azure editor)
+.github/workflows/   pages.yml (public site), azure-editor.yml (optional Azure editor)
 ```

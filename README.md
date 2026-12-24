@@ -6,7 +6,7 @@ Live example: [recipepicker.refol.us](https://recipepicker.refol.us)
 
 ```
 recipes/*.yaml ──► python -m recipebox serve   editor + admin login + full REST API
-                                               (your computer, or Azure App Service)
+                                               (your computer, or Azure Static Web Apps)
              └───► python -m recipebox build   static HTML + JSON API ──► GitHub Pages
 ```
 
@@ -15,15 +15,15 @@ The site is split in two: a **static public site** that visitors read, and an **
 ## Features
 
 * Rich-text (HTML) editor with live preview
-* Drafts: new recipes stay private until you publish them
+* Drafts: new recipes and edits stay private until you publish them
 * One-click **Publish**: commits to GitHub, and the site rebuilds itself
 * A–Z index and tag pages
 * Servings scaler
 * Original-source tracking
 * Ranked search that works on the static site too
-* Admin login with a password and/or Microsoft Entra ID
+* Admin login with a password and/or Microsoft Entra ID, or Static Web Apps sign-in when hosted
 * REST API, and a static JSON API on the public site
-* Optional hosted editor on Azure App Service's free tier, to edit from anywhere
+* Optional hosted editor on Azure Static Web Apps' free plan, to edit from anywhere, with drafts kept on GitHub
 * Experimental importer for text and Instagram posts
 
 ## Quick start
@@ -46,9 +46,9 @@ To run your own copy of the site, start with [Getting started](docs/getting-star
 | --- | --- |
 | [Getting started](docs/getting-started.md) | Fork, install, configure and run the editor on your computer |
 | [Architecture](docs/architecture.md) | How the static site and the editor are split and hosted, and why |
-| [Deployment](docs/deploy.md) | Public site on GitHub Pages or Cloudflare Pages; the editor on Azure App Service; GitHub variables |
-| [Editing and publishing](docs/editing.md) | The editor, previews, drafts and the Publish button |
-| [Admin login](docs/authentication.md) | Password login, the default login, Microsoft Entra ID |
+| [Deployment](docs/deploy.md) | Public site on GitHub Pages or Cloudflare Pages; the editor on Azure Static Web Apps; GitHub variables |
+| [Editing and publishing](docs/editing.md) | The editor, previews, drafts and the Publish button, on your computer and hosted |
+| [Admin login](docs/authentication.md) | Password login, the default login, Microsoft Entra ID, hosted sign-in |
 | [Configuration](docs/configuration.md) | The `.env` file and every `RECIPEBOX_*` setting |
 | [Recipe file format](docs/recipe-format.md) | The YAML fields, and how ingredient scaling works |
 | [API](docs/api.md) | The live REST API and the static JSON API |
