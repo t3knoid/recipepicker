@@ -7,6 +7,17 @@
   <p class="muted">Log in to add and edit recipes.</p>
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
+  {% if auth.swa %}
+  {% if signed_in_as %}
+  <p class="notice">You're signed in as <strong>{{ signed_in_as }}</strong>, which isn't allowed to edit recipes.
+    The site's owner can invite you; or <a href="/.auth/logout?post_logout_redirect_uri={{ url()|urlencode }}">sign out</a>
+    and sign in with another account.</p>
+  {% endif %}
+  {% for name, href in swa_logins %}
+  <p><a class="btn" href="{{ href }}">Sign in with {{ name }}</a></p>
+  {% endfor %}
+  {% else %}
+
   {% if auth.entra_enabled %}
   <p><a class="btn entra" href="{{ url('login/entra/') }}?next={{ next|urlencode }}">Sign in with Microsoft</a></p>
   {% endif %}
@@ -39,6 +50,7 @@
   {% endif %}
   {% if secret_is_random and auth.any_enabled %}
   <p class="muted small">Tip: set <code>RECIPEBOX_SECRET_KEY</code> so you stay logged in when the server restarts.</p>
+  {% endif %}
   {% endif %}
 </div>
 {% endblock %}

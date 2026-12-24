@@ -21,7 +21,7 @@
     </nav>
     {% if admin %}
     <form class="who" method="post" action="{{ url('logout/') }}">
-      <span class="muted small" title="Signed in with {{ 'Microsoft Entra ID' if admin.method == 'entra' else 'password' }}">{{ admin.name }}</span>
+      <span class="muted small" title="Signed in with {{ admin.provider if admin.method == 'swa' else 'Microsoft Entra ID' if admin.method == 'entra' else 'password' }}">{{ admin.name }}</span>
       <button class="linklike small" type="submit">Log out</button>
     </form>
     {% endif %}

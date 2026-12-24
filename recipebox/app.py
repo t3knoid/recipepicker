@@ -10,7 +10,7 @@ import secrets
 import threading
 import time
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import Depends, FastAPI, Form, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -21,7 +21,8 @@ from pydantic import ValidationError
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import __version__
-from .auth import LOCAL_HOSTS, AuthConfig, EntraError, EntraLogin, LoginThrottle, safe_next
+from .auth import (LOCAL_HOSTS, SWA_PROVIDERS, AuthConfig, EntraError, EntraLogin, LoginThrottle, safe_next,
+                   swa_principal)
 from .config import check_key_vault_references, env_bool, env_int, load_env_file, working_copy_dir
 from .models import RecipeIn, Source
 from .publish import PublishError, make_publisher
@@ -73,15 +74,25 @@ def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig 
     env = make_env(cfg)
     api_token = os.environ.get("RECIPEBOX_API_TOKEN")
     auth = auth or AuthConfig.from_env()
-    entra = EntraLogin(auth) if auth.entra_enabled else None
+    entra = EntraLogin(auth) if auth.entra_enabled and not auth.swa else None
     throttle = LoginThrottle(auth.login_max_attempts, auth.login_lockout_minutes * 60)
     secure_cookie = env_bool("RECIPEBOX_SECURE_COOKIE") or cfg.base_url.startswith("https://")
 
     app = FastAPI(title=f"{cfg.title} API", version=__version__, description=DESCRIPTION)
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
-    # Signed cookie; SameSite=Lax keeps other sites from POSTing to the editor with it.
-    app.add_middleware(SessionMiddleware, secret_key=auth.secret_key, session_cookie="recipebox_session",
-                       max_age=int(auth.session_hours * 3600), same_site="lax", https_only=secure_cookie)
+    if auth.swa:
+        # Static Web Apps signs people in itself (the app can't set cookies there) with a
+        # SameSite=None cookie, so a form on another site would carry the admin's sign-in:
+        # refuse changes that don't come from this site's own pages.
+        @app.middleware("http")
+        async def same_origin_only(request: Request, call_next):
+            if request.method not in ("GET", "HEAD", "OPTIONS") and not cross_site_allowed(request):
+                return JSONResponse({"detail": "Cross-site request refused"}, status_code=403)
+            return await call_next(request)
+    else:
+        # Signed cookie; SameSite=Lax keeps other sites from POSTing to the editor with it.
+        app.add_middleware(SessionMiddleware, secret_key=auth.secret_key, session_cookie="recipebox_session",
+                           max_age=int(auth.session_hours * 3600), same_site="lax", https_only=secure_cookie)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     app.state.store = store
     app.state.auth = auth
@@ -91,7 +102,14 @@ def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig 
     drafts_on = bool(getattr(publisher, "drafts_enabled", False))  # GitHub backend: drafts branch
 
     def current_admin(request: Request) -> dict | None:
-        return request.session.get("admin") if cfg.editable else None
+        if not cfg.editable:
+            return None
+        if auth.swa:
+            user = swa_principal(request.headers.get("x-ms-client-principal"))
+            if not user or auth.swa_admin_role not in user["roles"]:
+                return None
+            return {"name": user["name"], "method": "swa", "provider": SWA_PROVIDERS.get(user["provider"], user["provider"])}
+        return request.session.get("admin")
 
     def visible(request: Request) -> list:
         """Drafts are only shown to a logged-in admin."""
@@ -140,8 +158,15 @@ def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig 
         raise HTTPException(401, "Log in to make changes")
 
     def login_page(request: Request, status: int = 200, error: str | None = None, next_url: str = "/"):
-        return page(request, "login.html", status=status, error=error, next=safe_next(next_url, cfg.url()),
-                    auth=auth, secret_is_random=auth.secret_is_random)
+        next_url = safe_next(next_url, cfg.url())
+        swa_logins, signed_in_as = [], None
+        if auth.swa:
+            swa_logins = [(SWA_PROVIDERS[p], "/.auth/login/" + p + "?" + urlencode({"post_login_redirect_uri": next_url}))
+                          for p in auth.swa_providers]
+            user = swa_principal(request.headers.get("x-ms-client-principal"))
+            signed_in_as = user["name"] if user else None
+        return page(request, "login.html", status=status, error=error, next=next_url, auth=auth,
+                    secret_is_random=auth.secret_is_random, swa_logins=swa_logins, signed_in_as=signed_in_as)
 
     def start_session(request: Request, admin: dict) -> None:
         request.session.clear()  # new session on login (no fixation)
@@ -152,10 +177,16 @@ def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig 
     def login_form(request: Request, next: str = "/"):
         if current_admin(request):
             return RedirectResponse(safe_next(next, cfg.url()), status_code=303)
+        if auth.swa and len(auth.swa_providers) == 1 and not request.headers.get("x-ms-client-principal"):
+            target = safe_next(next, cfg.url())   # one provider: straight to its sign-in
+            return RedirectResponse(f"/.auth/login/{auth.swa_providers[0]}?" +
+                                    urlencode({"post_login_redirect_uri": target}), status_code=303)
         return login_page(request, next_url=next)
 
     @app.post("/login/", include_in_schema=False, dependencies=[Depends(require_editor)])
     def login_submit(request: Request, username: str = Form(""), password: str = Form(""), next: str = Form("/")):
+        if auth.swa:
+            raise HTTPException(404)
         if not auth.password_enabled:
             return login_page(request, 400, "Password login isn't set up.", next)
         who = client_ip(request)
@@ -175,6 +206,8 @@ def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig 
 
     @app.post("/logout/", include_in_schema=False)
     def logout(request: Request):
+        if auth.swa:
+            return RedirectResponse("/.auth/logout?" + urlencode({"post_logout_redirect_uri": cfg.url()}), status_code=303)
         request.session.clear()
         return RedirectResponse(cfg.url(), status_code=303)
 
@@ -508,6 +541,22 @@ def create_app(recipes_dir: str | os.PathLike | None = None, config: SiteConfig 
     return app
 
 
+def cross_site_allowed(request: Request) -> bool:
+    """True if a state-changing request comes from this site's own pages (or isn't a browser's).
+
+    Browsers send Sec-Fetch-Site; older ones at least Origin on a POST. Calls with an API token
+    are fine: another site can't send the token."""
+    if request.url.path.startswith("/api/") and request.headers.get("authorization", "").lower().startswith("bearer "):
+        return True
+    site = request.headers.get("sec-fetch-site")
+    if site:
+        return site in ("same-origin", "none")
+    origin = request.headers.get("origin")
+    if origin:
+        return urlsplit(origin).netloc == request.url.netloc
+    return False
+
+
 def _err(e: Exception) -> str:
     if isinstance(e, ValidationError):
         return "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors())
@@ -516,12 +565,12 @@ def _err(e: Exception) -> str:
     return str(e)
 
 
-def app_from_env() -> FastAPI:  # for `uvicorn recipebox.app:app_from_env --factory`
+def app_from_env(background_sync: bool = True) -> FastAPI:  # for `uvicorn recipebox.app:app_from_env --factory`
     load_env_file()  # again here: `serve --reload` runs the app in a fresh process
     check_key_vault_references()
     app = create_app(Path(working_copy_dir()))
     pub = app.state.publisher
-    if hasattr(pub, "sync") and getattr(pub, "synced", None) is not None:
+    if background_sync and hasattr(pub, "sync") and getattr(pub, "synced", None) is not None:
         # Hosted editor: build the working copy from GitHub (main, with the drafts on top) at every
         # start. Serverless hosts stop idle instances, so this runs often and keeps the editor
         # current. Runs in the background so the first page load isn't held up.

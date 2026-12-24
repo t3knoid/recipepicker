@@ -1,6 +1,16 @@
-"""Admin login for the editor: a local password and/or Microsoft Entra ID (OpenID Connect).
+"""Admin login for the editor: a local password and/or Microsoft Entra ID (OpenID Connect), or,
+for the editor on Azure Static Web Apps, the platform's built-in sign-in.
 
 Configuration (environment variables, or a .env file; see .env.example):
+
+  RECIPEBOX_AUTH                  app (default): the editor's own login, below.
+                                  swa: Azure Static Web Apps built-in sign-in. The platform signs
+                                  people in and passes the user to the app in the
+                                  x-ms-client-principal header, which it strips from requests. Only
+                                  trustworthy behind Static Web Apps: the Function sets it there.
+  RECIPEBOX_AUTH_PROVIDERS        swa: sign-in providers offered, comma-separated: github, aad
+                                  (default: github)
+  RECIPEBOX_ADMIN_ROLE            swa: role that may edit, given by invitation (default: admin)
 
   RECIPEBOX_SECRET_KEY            signs the session cookie. Set it, or every restart logs you out.
   RECIPEBOX_ADMIN_USER            local admin username (default: admin)
@@ -26,16 +36,18 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
 import time
 from dataclasses import dataclass, field
 
-from .config import env_bool, env_float, env_int
+from .config import ConfigError, env_bool, env_float, env_int
 
 DEFAULT_PASSWORD = "admin"
 LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
+SWA_PROVIDERS = {"github": "GitHub", "aad": "Microsoft"}  # Static Web Apps' preconfigured providers
 
 _GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
@@ -86,12 +98,24 @@ class AuthConfig:
     login_max_attempts: int = 5
     login_lockout_minutes: float = 15
     allow_default_login: bool = True
+    mode: str = "app"                                   # app | swa
+    swa_providers: list[str] = field(default_factory=lambda: ["github"])
+    swa_admin_role: str = "admin"
 
     @classmethod
     def from_env(cls) -> "AuthConfig":
         e = os.environ.get
         key = e("RECIPEBOX_SECRET_KEY", "")
+        mode = (e("RECIPEBOX_AUTH") or "app").strip().lower()
+        if mode not in ("app", "swa"):
+            raise ConfigError(f"RECIPEBOX_AUTH must be app or swa, not {mode!r}.")
+        providers = [x.strip().lower() for x in (e("RECIPEBOX_AUTH_PROVIDERS") or "github").split(",") if x.strip()]
+        unknown = [x for x in providers if x not in SWA_PROVIDERS]
+        if unknown or not providers:
+            raise ConfigError(f"RECIPEBOX_AUTH_PROVIDERS can list {', '.join(SWA_PROVIDERS)}; "
+                              f"got {', '.join(unknown) or 'nothing'}.")
         return cls(
+            mode=mode, swa_providers=providers, swa_admin_role=e("RECIPEBOX_ADMIN_ROLE") or "admin",
             secret_key=key or secrets.token_urlsafe(32), secret_is_random=not key,
             admin_user=e("RECIPEBOX_ADMIN_USER") or "admin",
             password_hash=e("RECIPEBOX_ADMIN_PASSWORD_HASH") or None,
@@ -131,6 +155,26 @@ class AuthConfig:
     @property
     def any_enabled(self) -> bool:
         return self.password_enabled or self.entra_enabled
+
+    @property
+    def swa(self) -> bool:
+        return self.mode == "swa"
+
+
+# ---------------------------------------------------------------- Static Web Apps sign-in
+def swa_principal(header: str | None) -> dict | None:
+    """The signed-in user from Static Web Apps' x-ms-client-principal header (base64 JSON)."""
+    if not header:
+        return None
+    try:
+        data = json.loads(base64.b64decode(header, validate=False))
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(data, dict) or not data.get("userId"):
+        return None
+    roles = data.get("userRoles") or []
+    return {"name": str(data.get("userDetails") or data["userId"]), "provider": str(data.get("identityProvider") or ""),
+            "roles": [str(r) for r in roles] if isinstance(roles, list) else []}
 
 
 # ---------------------------------------------------------------- brute-force guard

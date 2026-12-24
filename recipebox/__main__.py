@@ -41,6 +41,11 @@ def _main(argv=None):
     h.add_argument("--save", action="store_true",
                    help="write the hash (plus a secret key and API token, if missing) to the .env file")
 
+    w = sub.add_parser("swa-bundle", help="build the editor for Azure Static Web Apps (dist/site + dist/api)")
+    w.add_argument("--out", type=Path, default=Path("dist"))
+    w.add_argument("--requirements", type=Path, default=Path("requirements.txt"))
+    w.add_argument("--no-install", action="store_true", help="skip installing the Linux packages")
+
     t = sub.add_parser("import-text", help="(experimental) recipe text/caption -> YAML via an LLM")
     t.add_argument("file", type=Path)
     t.add_argument("--source-url")
@@ -67,6 +72,10 @@ def _main(argv=None):
         from .render import SiteConfig
         cfg = SiteConfig(title=a.title, base_path=a.base_path, static_mode=True, base_url=a.base_url)
         print(json.dumps(build(a.recipes, a.out, cfg)))
+
+    elif a.cmd == "swa-bundle":
+        from .swa import bundle
+        print(json.dumps(bundle(a.out, a.requirements, install=not a.no_install)))
 
     elif a.cmd == "hash-password":
         import getpass
