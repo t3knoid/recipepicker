@@ -1,16 +1,20 @@
 title: Skinless Longanisa
 slug: skinless-longanisa
+prep_time: None
+cook_time: None
+total_time: None
 tags:
 - Filipino
 - Pork
 - Sausage
+image: None
 source:
   imported_from: blogger
   imported_url: https://recipepicker.blogspot.com/2026/05/skinless-longanisa.html
   imported_at: '2026-12-13T13:00:52+00:00'
 ingredients:
 - items:
-  - 2lbs Ground pork
+  - 2 lbs Ground pork
   - "\uFEFF\uFEFF1½ teaspoons salt (9 g\uFEFF\uFEFF)"
   - 2½ tablespoons minced garlic (22 g)
   - 1 teaspoon paprika (2.3 g)
@@ -22,6 +26,5 @@ ingredients:
   - "\uFEFF\uFEFF1 tablespoon + 1 teaspoon soy sauce"
   - Sautee until lightly browned. Serve with fried egg and rice.
 instructions: ''
-needs_review: true
 created: '2026-05-23T11:48:35.122-07:00'
-updated: '2026-05-23T11:48:35.122-07:00'
+updated: '2026-12-27T12:15:09+00:00'
