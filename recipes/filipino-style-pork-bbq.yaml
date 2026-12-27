@@ -1,23 +1,27 @@
 title: Filipino-style Pork BBQ
 slug: filipino-style-pork-bbq
+prep_time: None
+cook_time: None
+total_time: None
 tags:
 - BBQ
 - Filipino
 - Pork
+image: None
 source:
   imported_from: blogger
   imported_url: https://recipepicker.blogspot.com/2026/06/filipino-style-pork-bbq.html
   imported_at: '2026-12-13T13:00:52+00:00'
 ingredients:
-- name: Ing redients
+- name: Ingredients
   items:
-  - "\uFEFF\uFEFF Pork shoulder, cut into 1.5 inch strips"
+  - "\uFEFF\uFEFFPork shoulder, cut into 1.5 inch strips"
   - "\uFEFF\uFEFFWooden skewers, soaked in water for at least 2 hours"
   - Marinade
   - Glaze
 - name: Marinade
   items:
-  - "\uFEFF\uFEFF 1 cup ketchup"
+  - "\uFEFF\uFEFF1 cup ketchup"
   - "\uFEFF\uFEFF½ cup soy sauce"
   - "\uFEFF\uFEFF¼ cup calamansi juice"
   - "\uFEFF\uFEFF½ cup Sprite"
@@ -27,7 +31,7 @@ ingredients:
   - "\uFEFF\uFEFF1 tsp kosher salt"
 - name: Glaze
   items:
-  - "\uFEFF\uFEFF 1 cup ketchup"
+  - 1 cup ketchup
   - "\uFEFF\uFEFF1 tbsp soy sauce"
   - 2 tbsp brown sugar
   - 3 cloves minced garlic
@@ -39,4 +43,4 @@ instructions: <p>Marinade the pork overnight. Soak the skewers in water if using
   a very hot zone in the grill to use for giving a final sear of the pork to achieve a nice caramelization
   at the end.</p>
 created: '2026-06-19T04:24:53.922-07:00'
-updated: '2026-06-19T04:24:53.922-07:00'
+updated: '2026-12-27T12:04:22+00:00'
